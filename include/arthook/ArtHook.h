@@ -115,9 +115,9 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 
 // Restore the original. Backup remains callable, subject to the off-heap GC
-// limitation above. For a non-native target, compiled callers may retain the
-// native JNI path after restoration. Do not unhook while such callers can
-// execute; see README.md's Threading section.
+// limitation above. For a non-native target, an in-flight invocation may
+// retain the JNI path after restoration and crash. Quiesce all callers before
+// unhooking; see README.md's Threading section.
 Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 Status Unhook(JNIEnv* env, const char* class_name, const char* name, const char* signature);
 

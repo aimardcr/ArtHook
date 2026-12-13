@@ -226,13 +226,15 @@ mutex. `Hook` and `Unhook` also drain ART's JIT compiler and suspend mutator
 threads while changing the target's method fields. If either ART helper is
 unavailable, the operation returns an error without changing the target.
 
-For a non-native target, a caller compiled while the method appeared native
-may retain a JNI dispatch path after the method is restored to Java. On
-Android 8 and 12 emulators, repeatedly unhooking a method while another
-thread invoked it crashed in ART's generic JNI trampoline. Pausing JIT during
-the transition did not eliminate the failure. `Unhook` is safe only when
-callers compiled during the hook cannot execute again; concurrent `Unhook`
-of an actively called non-native method is unsupported.
+For a non-native target, a call already in progress can retain the native JNI
+dispatch decision after the method is restored to Java. Repeatedly unhooking
+while another thread invoked the target crashed in ART's generic JNI
+trampoline on Android 8/12 emulators and both tested ARM phones. The phone
+traces include interpreter dispatch, so pausing JIT during the transition is
+insufficient. Stop new calls and wait for all current calls to finish before
+`Unhook`. Restarting the same warmed caller afterward passed 30 repeated runs
+on each emulator and 20 on each phone; this does not establish safety on
+unknown ART builds.
 
 Hooked method **invocation** is **lock-free**. The trampoline is a few
 bytes of `ldr+br` (ARM64), `ldr+bx` (ARM), `jmp [rip+0]` (x86_64), or
@@ -242,9 +244,9 @@ called the original method and dispatches normally.
 ## Caveats
 
 - Compatibility is measured per ART build, not guaranteed for every model.
-  The 58-case suite has completed on Android 8.0 and 9 x86, Android 12 ARM32
-  and x86_64, and Android 16 ARM64 and x86_64. Android 8.0/9 had 58 passes;
-  the other builds had 57 passes and 1 interface-default skip. The JIT commit
+  The 59-case suite has completed on Android 8.0 and 9 x86, Android 12 ARM32
+  and x86_64, and Android 16 ARM64 and x86_64. Android 8.0/9 had 59 passes;
+  the other builds had 58 passes and 1 interface-default skip. The JIT commit
   crash observed in earlier repeated runs did not recur in 30 repeated full
   runs each on the Android 8.0 and 12 emulators after JIT quiescence was added.
   Concurrent `Unhook` remains unsafe as described above.
@@ -270,7 +272,7 @@ called the original method and dispatches normally.
 
 ## Test app
 
-A comprehensive test suite lives under [`tests/`](tests), 58 tests across
+A comprehensive test suite lives under [`tests/`](tests), 59 tests across
 10 categories (method kinds, modifiers, concurrency, backup, args,
 lifecycle, failure, resources, diagnostics, SSL). Open it as an Android
 Studio project, run on a device/emulator with API 26+, tap **Run all**.
