@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class ConcurrencyTests {
@@ -112,6 +113,31 @@ public final class ConcurrencyTests {
             if (!done.await(25, TimeUnit.SECONDS))
                 throw new AssertionError("install threads stuck");
             Assert.expectEq(0, errors.get(), "install/unhook errors");
+        });
+
+        r.add(CAT, "jit_warmup_during_hook_install", 30_000, () -> {
+            Targets target = new Targets();
+            AtomicBoolean running = new AtomicBoolean(true);
+            Thread warmer = new Thread(() -> {
+                int value = 0;
+                while (running.get()) value = target.argInt(value);
+            }, "jit-warmup");
+            warmer.start();
+            boolean installed = false;
+            try {
+                Thread.sleep(50);
+                NativeBridge.installOrSkip("instance_int_arg");
+                installed = true;
+                Thread.sleep(50);
+            } finally {
+                running.set(false);
+                warmer.join(5000);
+                Assert.expectFalse(warmer.isAlive(), "warmup thread stuck");
+                if (installed) {
+                    Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"),
+                                    "unhook after warmup thread exits");
+                }
+            }
         });
     }
 }
