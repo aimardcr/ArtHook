@@ -23,6 +23,8 @@ enum class Status {
     kNoJniBridge,       // non-native target but no JNI bridge was captured
     kDeoptUnavailable,  // Deoptimize() can't run: needed libart symbol stripped
     kInternalError,
+    kJitSuspendUnavailable,  // ART cannot be quiesced for a method-kind change
+    kSuspendAllUnavailable,  // ART mutators cannot be suspended for patching
 };
 
 // Discovers the ArtMethod layout. Call once per process before any Hook().
@@ -112,7 +114,10 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
 // the needed libart symbol is stripped.
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 
-// Restore the original. Backup remains callable.
+// Restore the original. Backup remains callable, subject to the off-heap GC
+// limitation above. For a non-native target, compiled callers may retain the
+// native JNI path after restoration. Do not unhook while such callers can
+// execute; see README.md's Threading section.
 Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 Status Unhook(JNIEnv* env, const char* class_name, const char* name, const char* signature);
 

@@ -21,6 +21,7 @@
 #include "art/AccessFlags.h"
 #include "art/ArtMethod.h"
 #include "art/Layout.h"
+#include "elf/ElfResolver.h"
 #include "hook/SelfTest.h"
 #include "jvm/ClassLookup.h"
 #include "trampoline/Trampoline.h"
@@ -44,6 +45,64 @@ struct HookEntry {
 std::atomic<bool> g_initialized{false};
 std::mutex g_mutex;
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
+
+// ART's ScopedJitSuspend drains queued and active compilations before a
+// method changes between Java and native. Without it, JitCodeCache::Commit
+// can interpret an in-flight Java compilation as a JNI-stub compilation.
+class ScopedJitSuspend {
+public:
+    ScopedJitSuspend() {
+        static auto ctor = reinterpret_cast<void (*)(void*)>(
+            ResolveLibartSymbol("_ZN3art3jit16ScopedJitSuspendC1Ev"));
+        static auto dtor = reinterpret_cast<void (*)(void*)>(
+            ResolveLibartSymbol("_ZN3art3jit16ScopedJitSuspendD1Ev"));
+        dtor_ = dtor;
+        if (ctor && dtor_) {
+            ctor(storage_);
+            active_ = true;
+        }
+    }
+    ~ScopedJitSuspend() {
+        if (active_) dtor_(storage_);
+    }
+    bool active() const { return active_; }
+    ScopedJitSuspend(const ScopedJitSuspend&) = delete;
+    ScopedJitSuspend& operator=(const ScopedJitSuspend&) = delete;
+
+private:
+    alignas(16) unsigned char storage_[64] = {};
+    void (*dtor_)(void*) = nullptr;
+    bool active_ = false;
+};
+
+// Mutator threads must see a complete ArtMethod transition. ART's helper
+// suspends them and takes the exclusive mutator lock for the patch window.
+// Call only from a JNI native thread, with no JNI operations inside the scope.
+class ScopedSuspendAll {
+public:
+    ScopedSuspendAll() {
+        static auto ctor = reinterpret_cast<void (*)(void*, const char*, bool)>(
+            ResolveLibartSymbol("_ZN3art16ScopedSuspendAllC1EPKcb"));
+        static auto dtor = reinterpret_cast<void (*)(void*)>(
+            ResolveLibartSymbol("_ZN3art16ScopedSuspendAllD1Ev"));
+        dtor_ = dtor;
+        if (ctor && dtor_) {
+            ctor(storage_, "ArtHook method transition", false);
+            active_ = true;
+        }
+    }
+    ~ScopedSuspendAll() {
+        if (active_) dtor_(storage_);
+    }
+    bool active() const { return active_; }
+    ScopedSuspendAll(const ScopedSuspendAll&) = delete;
+    ScopedSuspendAll& operator=(const ScopedSuspendAll&) = delete;
+
+private:
+    alignas(16) unsigned char storage_[64] = {};
+    void (*dtor_)(void*) = nullptr;
+    bool active_ = false;
+};
 
 int DeviceApiLevel() {
     static const int level = [] {
@@ -72,71 +131,75 @@ Status InstallHookLocked(
     JNIEnv* env, jclass declaring, ArtMethodPtr target, void* replacement, void** backup_out) {
     if (g_hooks.find(target) != g_hooks.end()) return Status::kAlreadyHooked;
 
+    ScopedJitSuspend jit_pause;
+    if (!jit_pause.active()) return Status::kJitSuspendUnavailable;
+
     HookEntry e;
     e.target = target;
-    e.original_flags = GetAccessFlags(target);
-    e.original_quick_entry = GetEntryPointFromQuickCompiledCode(target);
-    e.original_jni_entry = GetEntryPointFromJni(target);
-    const bool was_native = (e.original_flags & kAccNative) != 0;
     const int api_level = DeviceApiLevel();
     const uint32_t dont_compile =
         api_level == 26 ? kAccCompileDontBotherOreo : kAccCompileDontBother;
-    if (!was_native && !Layout().jni_bridge_quick_entry) {
-        return Status::kNoJniBridge;
-    }
-
-    if (!was_native) {
-        e.backup_storage = AllocateArtMethodSlot();
-        if (!e.backup_storage) return Status::kOutOfMemory;
-        CopyArtMethod(e.backup_storage, target);
-        // The off-heap copy is only for invoking the original implementation.
-        // Keep ART's JIT from scheduling compilation against that copy.
-        SetAccessFlags(e.backup_storage, e.original_flags | dont_compile);
-    }
+    // Allocate and pin before taking the exclusive mutator lock. JNI calls and
+    // page allocation must not run while all Java threads are suspended.
+    e.backup_storage = AllocateArtMethodSlot();
+    if (!e.backup_storage) return Status::kOutOfMemory;
 
     e.trampoline = BuildTrampoline(replacement);
     if (!e.trampoline.entry) {
         FreeArtMethodSlot(e.backup_storage);
         return Status::kTrampolineAllocFailed;
     }
-
-    // Reshape to native + CompileDontBother, preserving visibility (see
-    // AccessFlags.h): keeping the original public/protected bit lets a
-    // cross-class caller still pass ART's access check.
-    uint32_t flags = e.original_flags;
-    flags &= ~kAccHookClearMask;
-    // Older ART caches the fast interpreter path in this bit. The native
-    // quick entry cannot use that path. Android 13 repurposed the bit.
-    if (api_level > 0 && api_level <= 32) {
-        flags &= ~kAccFastInterpreterInvoke;
-    }
-    flags |= kAccNative;
-    flags |= dont_compile;
-    SetAccessFlags(target, flags);
-
-    // Enter via the JNI ABI: native keeps its quick entry; non-native gets
-    // the sampled bridge as its quick entry.
-    SetEntryPointFromJni(target, e.trampoline.entry);
-    if (!was_native) {
-        void* bridge = Layout().jni_bridge_quick_entry;
-        SetEntryPointFromQuickCompiledCode(target, bridge);
-        // Re-store if a concurrent JIT compile clobbered it (best effort).
-        if (GetEntryPointFromQuickCompiledCode(target) != bridge) {
-            SetEntryPointFromQuickCompiledCode(target, bridge);
-        }
-    }
-
-    // Pin the declaring class (last, so earlier failures need no ref rollback).
     if (env && declaring) {
         e.declaring_class_ref = static_cast<jclass>(env->NewGlobalRef(declaring));
         if (!e.declaring_class_ref) {
-            SetEntryPointFromQuickCompiledCode(target, e.original_quick_entry);
-            SetEntryPointFromJni(target, e.original_jni_entry);
-            SetAccessFlags(target, e.original_flags);
             FreeTrampoline(e.trampoline);
             FreeArtMethodSlot(e.backup_storage);
             return Status::kOutOfMemory;
         }
+    }
+
+    bool was_native = false;
+    Status transition = Status::kOk;
+    {
+        ScopedSuspendAll mutator_pause;
+        if (!mutator_pause.active()) {
+            transition = Status::kSuspendAllUnavailable;
+        } else {
+            e.original_flags = GetAccessFlags(target);
+            e.original_quick_entry = GetEntryPointFromQuickCompiledCode(target);
+            e.original_jni_entry = GetEntryPointFromJni(target);
+            was_native = (e.original_flags & kAccNative) != 0;
+            if (!was_native && !Layout().jni_bridge_quick_entry) {
+                transition = Status::kNoJniBridge;
+            } else {
+                if (!was_native) {
+                    CopyArtMethod(e.backup_storage, target);
+                    // The off-heap copy must not be scheduled for JIT compilation.
+                    SetAccessFlags(e.backup_storage, e.original_flags | dont_compile);
+                }
+                uint32_t flags = e.original_flags & ~kAccHookClearMask;
+                // Android 10-12 caches interpreter dispatch here. Android 13
+                // repurposed the bit, so only clear it on older ART.
+                if (api_level > 0 && api_level <= 32) flags &= ~kAccFastInterpreterInvoke;
+                flags |= kAccNative | dont_compile;
+
+                SetEntryPointFromJni(target, e.trampoline.entry);
+                if (!was_native) {
+                    SetEntryPointFromQuickCompiledCode(target, Layout().jni_bridge_quick_entry);
+                }
+                SetAccessFlags(target, flags);
+            }
+        }
+    }
+    if (transition != Status::kOk) {
+        if (e.declaring_class_ref) env->DeleteGlobalRef(e.declaring_class_ref);
+        FreeTrampoline(e.trampoline);
+        FreeArtMethodSlot(e.backup_storage);
+        return transition;
+    }
+    if (was_native) {
+        FreeArtMethodSlot(e.backup_storage);
+        e.backup_storage = nullptr;
     }
 
     if (backup_out) {
@@ -271,10 +334,17 @@ Status HookEngine::Unhook(JNIEnv* env, jclass clazz, const char* name, const cha
     auto it = g_hooks.find(target);
     if (it == g_hooks.end()) return Status::kNotHooked;
 
+    ScopedJitSuspend jit_pause;
+    if (!jit_pause.active()) return Status::kJitSuspendUnavailable;
+
     HookEntry& e = it->second;
-    SetEntryPointFromQuickCompiledCode(target, e.original_quick_entry);
-    SetEntryPointFromJni(target, e.original_jni_entry);
-    SetAccessFlags(target, e.original_flags);
+    {
+        ScopedSuspendAll mutator_pause;
+        if (!mutator_pause.active()) return Status::kSuspendAllUnavailable;
+        SetEntryPointFromQuickCompiledCode(target, e.original_quick_entry);
+        SetEntryPointFromJni(target, e.original_jni_entry);
+        SetAccessFlags(target, e.original_flags);
+    }
 
     // Leak backup_storage and the trampoline page: invocation is lock-free,
     // so a thread may still be in the thunk, freeing it would be a UAF.
@@ -367,6 +437,10 @@ const char* StatusToString(Status s) {
             return "kDeoptUnavailable";
         case Status::kInternalError:
             return "kInternalError";
+        case Status::kJitSuspendUnavailable:
+            return "kJitSuspendUnavailable";
+        case Status::kSuspendAllUnavailable:
+            return "kSuspendAllUnavailable";
     }
     return "<unknown>";
 }
