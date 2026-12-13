@@ -78,6 +78,7 @@ public class MainActivity extends AppCompatActivity {
         MethodKindTests.register(runner);
         ModifierTests.register(runner);
         ConcurrencyTests.register(runner);
+        ConcurrencyTests.registerQuiescentUnhook(runner);
         BackupTests.register(runner);
         ArgTests.register(runner);
         LifecycleTests.register(runner);

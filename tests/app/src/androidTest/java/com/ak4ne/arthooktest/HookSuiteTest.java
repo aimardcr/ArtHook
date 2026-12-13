@@ -33,6 +33,7 @@ public class HookSuiteTest {
         MethodKindTests.register(r);
         ModifierTests.register(r);
         ConcurrencyTests.register(r);
+        ConcurrencyTests.registerQuiescentUnhook(r);
         BackupTests.register(r);
         ArgTests.register(r);
         LifecycleTests.register(r);
@@ -43,8 +44,8 @@ public class HookSuiteTest {
 
         List<TestRunner.Entry> selected = r.entries();
         String only = InstrumentationRegistry.getArguments().getString("only");
-        if ("unhook_during_compiled_caller".equals(only)) {
-            ConcurrencyTests.registerUnhookStress(r);
+        if ("unhook_during_active_caller".equals(only)) {
+            ConcurrencyTests.registerActiveUnhookStress(r);
         }
         if (only != null && !only.isEmpty()) {
             selected = new ArrayList<>();

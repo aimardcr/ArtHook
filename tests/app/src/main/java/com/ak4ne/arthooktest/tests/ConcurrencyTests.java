@@ -141,23 +141,62 @@ public final class ConcurrencyTests {
         });
     }
 
+    public static void registerQuiescentUnhook(TestRunner r) {
+        r.add(CAT, "unhook_after_caller_quiesces", 30_000, () -> {
+            Targets target = new Targets();
+            AtomicBoolean running = new AtomicBoolean(true);
+            AtomicInteger mismatches = new AtomicInteger();
+            AtomicInteger expected = new AtomicInteger(Targets.SENTINEL_INT);
+            Runnable callLoop = () -> {
+                while (running.get()) {
+                    if (target.argInt(7) != expected.get()) mismatches.incrementAndGet();
+                }
+            };
+            NativeBridge.installOrSkip("instance_int_arg");
+            Thread warm = new Thread(callLoop, "caller-before-unhook");
+            warm.start();
+            try {
+                Thread.sleep(200);
+            } finally {
+                running.set(false);
+                warm.join(5000);
+            }
+            Assert.expectFalse(warm.isAlive(), "warm caller stuck");
+            Assert.expectEq(0, mismatches.get(), "hooked caller result");
+            Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+
+            expected.set(8);
+            running.set(true);
+            Thread after = new Thread(callLoop, "caller-after-unhook");
+            after.start();
+            try {
+                Thread.sleep(200);
+            } finally {
+                running.set(false);
+                after.join(5000);
+            }
+            Assert.expectFalse(after.isAlive(), "post-unhook caller stuck");
+            Assert.expectEq(0, mismatches.get(), "restored caller result");
+        });
+    }
+
     // Explicitly selected by instrumentation only. This reproduces the
-    // compiled-caller crash on ART builds where unhook restores a Java method
-    // after a caller compiled against its temporary native form.
-    public static void registerUnhookStress(TestRunner r) {
-        r.add(CAT, "unhook_during_compiled_caller", 30_000, () -> {
+    // stale native-dispatch crash on ART builds where unhook restores a Java
+    // method while another thread is actively calling it.
+    public static void registerActiveUnhookStress(TestRunner r) {
+        r.add(CAT, "unhook_during_active_caller", 30_000, () -> {
             Targets target = new Targets();
             AtomicBoolean running = new AtomicBoolean(true);
             Thread caller = new Thread(() -> {
                 int value = 0;
                 while (running.get()) value = target.argInt(value);
-            }, "compiled-caller");
+            }, "active-caller");
             caller.start();
             try {
                 for (int i = 0; i < 100; i++) {
                     NativeBridge.installOrSkip("instance_int_arg");
                     Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"),
-                                    "unhook during compiled caller");
+                                    "unhook during active caller");
                 }
             } finally {
                 running.set(false);
