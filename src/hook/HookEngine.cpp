@@ -308,6 +308,18 @@ Status HookEngine::HookReflected(JNIEnv* env,
     return s;
 }
 
+Status HookEngine::ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
+                                const char* signature, void* replacement) {
+    if (!g_initialized) return Status::kNotInitialized;
+    if (!env || !clazz || !name || !signature || !replacement) return Status::kInvalidArgument;
+    ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
+    if (!target) return Status::kMethodNotFound;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_hooks.find(target) == g_hooks.end()) return Status::kNotHooked;
+    SetEntryPointFromJni(target, replacement);
+    return Status::kOk;
+}
+
 Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* signature, jmethodID backup) {
     if (!g_initialized) return Status::kNotInitialized;
@@ -390,6 +402,10 @@ Status Hook(JNIEnv* env,
 
 Status HookReflected(JNIEnv* env, jobject reflected_method, void* replacement, void** backup_out) {
     return HookEngine::HookReflected(env, reflected_method, replacement, backup_out);
+}
+Status ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
+                   const char* signature, void* replacement) {
+    return HookEngine::ReplaceHook(env, clazz, name, signature, replacement);
 }
 
 Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature) {

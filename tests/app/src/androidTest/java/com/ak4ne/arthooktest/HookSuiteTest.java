@@ -44,7 +44,8 @@ public class HookSuiteTest {
 
         List<TestRunner.Entry> selected = r.entries();
         String only = InstrumentationRegistry.getArguments().getString("only");
-        if ("unhook_during_active_caller".equals(only)) {
+        if ("unhook_during_active_caller".equals(only) ||
+            "native_passthrough_during_active_caller".equals(only)) {
             ConcurrencyTests.registerActiveUnhookStress(r);
         }
         if (only != null && !only.isEmpty()) {

@@ -28,6 +28,9 @@ public:
                                 void* replacement,
                                 void** backup_out);
 
+    static Status ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
+                              const char* signature, void* replacement);
+
     static Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 
     static bool IsInitialized();

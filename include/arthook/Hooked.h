@@ -48,9 +48,16 @@ public:
                    const char* signature,
                    void* replacement);
 
-    // Unhook and release the GlobalRef. Required before destruction (we
-    // have no JNIEnv in the destructor). Calling on an uninstalled
-    // handle is a no-op returning kOk.
+    // Switch the installed JNI callback without restoring the target's ART
+    // method kind. A typed callback can forward to invoke() to run the
+    // original while other threads are still calling the target.
+    Status replace(JNIEnv* env, void* replacement);
+
+    // Unhook and release the GlobalRef. Quiesce callers of a non-native
+    // target first; replace() with a forwarding callback can keep calls
+    // behaving normally while the hook remains installed. Required before
+    // destruction (we have no JNIEnv in the destructor). Calling on an
+    // uninstalled handle is a no-op returning kOk.
     Status release(JNIEnv* env);
 
     bool installed() const { return decl_ != nullptr; }

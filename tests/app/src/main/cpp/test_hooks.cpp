@@ -97,6 +97,14 @@ jint Hook_instance_int_arg(JNIEnv*, jobject, jint v) {
     return SENTINEL_INT;
 }
 
+jint PassThrough_instance_int_arg(JNIEnv* env, jobject thiz, jint v) {
+    auto& s = State("instance_int_arg");
+    if (!s.backup_jm || !s.declaring_class) return -1;
+    if (arthook::RefreshBackup(env, s.declaring_class, "argInt", "(I)I", s.backup_jm)
+        != arthook::Status::kOk) return -1;
+    return env->CallNonvirtualIntMethod(thiz, s.declaring_class, s.backup_jm, v);
+}
+
 jint Hook_arg_int_alt(JNIEnv*, jobject, jint v) {
     auto& s = State("arg_int_alt");
     s.fire_count++;
@@ -785,6 +793,17 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_uninstall
         }
     }
     return static_cast<jint>(s);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_toggleIntPassthrough(
+    JNIEnv* env, jclass, jboolean passthrough) {
+    jclass clazz = env->FindClass("com/ak4ne/arthooktest/Targets");
+    if (!clazz) return JNI_FALSE;
+    void* fn = passthrough ? reinterpret_cast<void*>(&PassThrough_instance_int_arg)
+                           : reinterpret_cast<void*>(&Hook_instance_int_arg);
+    arthook::Status s = arthook::ReplaceHook(env, clazz, "argInt", "(I)I", fn);
+    env->DeleteLocalRef(clazz);
+    return s == arthook::Status::kOk ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_resetState(JNIEnv* env,

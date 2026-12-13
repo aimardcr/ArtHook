@@ -133,6 +133,11 @@ Status Hooked::install(JNIEnv* env,
     return s;
 }
 
+Status Hooked::replace(JNIEnv* env, void* replacement) {
+    if (!installed()) return Status::kNotHooked;
+    return arthook::ReplaceHook(env, decl_, name_.c_str(), sig_.c_str(), replacement);
+}
+
 Status Hooked::release(JNIEnv* env) {
     if (!installed()) return Status::kOk;
     if (!env) return Status::kInvalidArgument;

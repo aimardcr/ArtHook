@@ -99,6 +99,12 @@ Status Hook(JNIEnv* env,
 // As Hook(), but identifies the target via a java.lang.reflect.Method.
 Status HookReflected(JNIEnv* env, jobject reflected_method, void* replacement, void** backup_out);
 
+// Change only the JNI function of an installed hook. The replacement must
+// have the same JNI signature. An invocation already in progress may finish
+// through the previous function. This does not restore the ArtMethod kind.
+Status ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
+                   const char* signature, void* replacement);
+
 // Refresh an installed non-native backup's declaring-class root before a raw
 // CallNonvirtual*/CallStatic*Method invocation. Hooked::invoke does this for
 // you. The call must be repeated after a moving GC; it is valid only while

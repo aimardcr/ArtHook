@@ -91,6 +91,23 @@ as `thiz`, it's ignored. Call `g_toString.release(env)` before the handle
 goes out of scope (e.g. from `JNI_OnUnload`); the destructor cannot do it
 because no `JNIEnv` is available there.
 
+To stop changing a method's result while other threads still call it, switch
+to a typed forwarding callback:
+
+```cpp
+extern "C" JNIEXPORT jstring JNICALL
+ForwardToString(JNIEnv* env, jobject self) {
+    return g_toString.invoke<jstring>(env, self);
+}
+
+g_toString.replace(env, reinterpret_cast<void*>(&ForwardToString));
+```
+
+`replace()` changes the JNI function without restoring the method's native
+dispatch state. Calls already in progress may finish through the previous
+function. The hook remains installed and retains its backup and class ref;
+call `release(env)` only after callers have quiesced.
+
 The lower-level `arthook::Hook` / `Unhook` API in `ArtHook.h` remains
 available if you'd rather manage the backup `jmethodID` and declaring-class
 `GlobalRef` yourself.
@@ -144,6 +161,8 @@ Status Hook(JNIEnv* env, jclass clazz, const char* name, const char* sig,
             void* replacement, void** backup_out);
 Status HookReflected(JNIEnv* env, jobject reflected_method,
                      void* replacement, void** backup_out);
+Status ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
+                   const char* sig, void* replacement);
 Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* sig, jmethodID backup);
 Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* sig);

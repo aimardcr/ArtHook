@@ -184,6 +184,42 @@ public final class ConcurrencyTests {
     // stale native-dispatch crash on ART builds where unhook restores a Java
     // method while another thread is actively calling it.
     public static void registerActiveUnhookStress(TestRunner r) {
+        r.add(CAT, "native_passthrough_during_active_caller", 30_000, () -> {
+            Targets target = new Targets();
+            AtomicBoolean running = new AtomicBoolean(true);
+            AtomicInteger mismatches = new AtomicInteger();
+            AtomicInteger callCount = new AtomicInteger();
+            NativeBridge.installOrSkip("instance_int_arg");
+            Thread caller = new Thread(() -> {
+                while (running.get()) {
+                    int value = target.argInt(7);
+                    callCount.incrementAndGet();
+                    if (value != Targets.SENTINEL_INT && value != 8) mismatches.incrementAndGet();
+                }
+            }, "passthrough-caller");
+            caller.start();
+            try {
+                Thread.sleep(100);
+                Assert.expectTrue(callCount.get() > 1000, "caller did not warm up");
+                for (int i = 0; i < 1000; i++) {
+                    Assert.expectTrue(NativeBridge.toggleIntPassthrough(true), "enable passthrough");
+                    Thread.yield();
+                    Assert.expectTrue(NativeBridge.toggleIntPassthrough(false), "enable replacement");
+                    Thread.yield();
+                }
+                Assert.expectTrue(NativeBridge.toggleIntPassthrough(true), "final passthrough");
+                for (int i = 0; i < 1000; i++) {
+                    Assert.expectEq(8, target.argInt(7), "pass-through result");
+                }
+            } finally {
+                running.set(false);
+                caller.join(5000);
+                Assert.expectFalse(caller.isAlive(), "passthrough caller stuck");
+                Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+            }
+            Assert.expectEq(0, mismatches.get(), "JNI dispatch returned invalid value");
+            Assert.expectTrue(callCount.get() > 10000, "insufficient concurrent calls");
+        });
         r.add(CAT, "unhook_during_active_caller", 30_000, () -> {
             Targets target = new Targets();
             AtomicBoolean running = new AtomicBoolean(true);

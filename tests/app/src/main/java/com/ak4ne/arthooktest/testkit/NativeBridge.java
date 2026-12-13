@@ -10,6 +10,7 @@ public final class NativeBridge {
     public static native int    installHook(String testKey);
     public static native int    installHookOnReflected(String testKey, java.lang.reflect.Method m);
     public static native int    uninstallHook(String testKey);
+    public static native boolean toggleIntPassthrough(boolean passthrough);
     public static native void   resetState(String testKey);
     public static native boolean targetIsNative(String testKey);
 

@@ -51,6 +51,11 @@ on a disposable emulator with `-e only unhook_during_active_caller`; it is
 the regression gate for a future dispatch design that removes the native
 method-kind transition.
 
+`native_passthrough_during_active_caller` is also opt-in. It keeps the
+installed method native while repeatedly switching its JNI function between
+the hook and a typed backup forwarder. It checks that both results remain
+valid during active calls and that the final forwarder returns the original.
+
 ## Backup
 
 | Test | What it verifies |
