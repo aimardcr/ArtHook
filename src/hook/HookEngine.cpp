@@ -10,6 +10,7 @@
 #include "hook/HookEngine.h"
 
 #include <jni.h>
+#include <sys/system_properties.h>
 
 #include <atomic>
 #include <cstdint>
@@ -44,6 +45,15 @@ std::atomic<bool> g_initialized{false};
 std::mutex g_mutex;
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
 
+int DeviceApiLevel() {
+    static const int level = [] {
+        char value[PROP_VALUE_MAX] = {};
+        if (__system_property_get("ro.build.version.sdk", value) <= 0) return 0;
+        return std::atoi(value);
+    }();
+    return level;
+}
+
 void* AllocateArtMethodSlot() {
     void* p = nullptr;
     if (posix_memalign(&p, 16, Layout().art_method_size) != 0) return nullptr;
@@ -67,10 +77,22 @@ Status InstallHookLocked(
     e.original_flags = GetAccessFlags(target);
     e.original_quick_entry = GetEntryPointFromQuickCompiledCode(target);
     e.original_jni_entry = GetEntryPointFromJni(target);
+    const bool was_native = (e.original_flags & kAccNative) != 0;
+    const int api_level = DeviceApiLevel();
+    const uint32_t dont_compile =
+        api_level == 26 ? kAccCompileDontBotherOreo : kAccCompileDontBother;
+    if (!was_native && !Layout().jni_bridge_quick_entry) {
+        return Status::kNoJniBridge;
+    }
 
-    e.backup_storage = AllocateArtMethodSlot();
-    if (!e.backup_storage) return Status::kOutOfMemory;
-    CopyArtMethod(e.backup_storage, target);
+    if (!was_native) {
+        e.backup_storage = AllocateArtMethodSlot();
+        if (!e.backup_storage) return Status::kOutOfMemory;
+        CopyArtMethod(e.backup_storage, target);
+        // The off-heap copy is only for invoking the original implementation.
+        // Keep ART's JIT from scheduling compilation against that copy.
+        SetAccessFlags(e.backup_storage, e.original_flags | dont_compile);
+    }
 
     e.trampoline = BuildTrampoline(replacement);
     if (!e.trampoline.entry) {
@@ -81,11 +103,15 @@ Status InstallHookLocked(
     // Reshape to native + CompileDontBother, preserving visibility (see
     // AccessFlags.h): keeping the original public/protected bit lets a
     // cross-class caller still pass ART's access check.
-    const bool was_native = (e.original_flags & kAccNative) != 0;
     uint32_t flags = e.original_flags;
     flags &= ~kAccHookClearMask;
+    // Older ART caches the fast interpreter path in this bit. The native
+    // quick entry cannot use that path. Android 13 repurposed the bit.
+    if (api_level > 0 && api_level <= 32) {
+        flags &= ~kAccFastInterpreterInvoke;
+    }
     flags |= kAccNative;
-    flags |= kAccCompileDontBother;
+    flags |= dont_compile;
     SetAccessFlags(target, flags);
 
     // Enter via the JNI ABI: native keeps its quick entry; non-native gets
@@ -93,14 +119,6 @@ Status InstallHookLocked(
     SetEntryPointFromJni(target, e.trampoline.entry);
     if (!was_native) {
         void* bridge = Layout().jni_bridge_quick_entry;
-        if (!bridge) {
-            LOGE("InstallHookLocked: no JNI bridge sampled, cannot hook non-native method");
-            SetEntryPointFromJni(target, e.original_jni_entry);
-            SetAccessFlags(target, e.original_flags);
-            FreeTrampoline(e.trampoline);
-            FreeArtMethodSlot(e.backup_storage);
-            return Status::kNoJniBridge;
-        }
         SetEntryPointFromQuickCompiledCode(target, bridge);
         // Re-store if a concurrent JIT compile clobbered it (best effort).
         if (GetEntryPointFromQuickCompiledCode(target) != bridge) {
@@ -211,8 +229,10 @@ Status HookEngine::HookReflected(JNIEnv* env,
     ArtMethodPtr target = ArtMethodFromReflected(env, reflected);
     if (!target) return Status::kMethodNotFound;
 
-    // Pin the declaring class (best-effort) so the method's storage survives.
+    // The method's storage belongs to its declaring class. Do not install a
+    // hook if we cannot keep that class alive.
     jclass declaring = DeclaringClassOfReflected(env, reflected);
+    if (!declaring) return Status::kMethodNotFound;
 
     std::lock_guard<std::mutex> lk(g_mutex);
     Status s = InstallHookLocked(env, declaring, target, replacement, backup_out);
@@ -223,6 +243,22 @@ Status HookEngine::HookReflected(JNIEnv* env,
              backup_out ? *backup_out : nullptr);
     }
     return s;
+}
+
+Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
+                     const char* signature, jmethodID backup) {
+    if (!g_initialized) return Status::kNotInitialized;
+    if (!env || !clazz || !name || !signature || !backup) return Status::kInvalidArgument;
+    ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
+    if (!target) return Status::kMethodNotFound;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_hooks.find(target);
+    if (it == g_hooks.end()) return Status::kNotHooked;
+    if (ArtMethodToMethodId(it->second.backup_storage) != backup) {
+        return Status::kInvalidArgument;
+    }
+    detail::RefreshBackupClass(it->second.backup_storage, target);
+    return Status::kOk;
 }
 
 Status HookEngine::Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature) {

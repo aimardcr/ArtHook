@@ -73,8 +73,10 @@ Status AttachToJavaVM(Fn&& body) {
 //     env->CallNonvirtual*Method(thiz, declaringClass, backup, args...)
 //     or CallStatic*Method for static targets. Plain virtual Call*Method
 //     re-resolves to the patched target and infinitely recurses.
-// Backup stays callable after Unhook(). For non-native backups under a moving
-// GC, prefer the Hooked wrapper, whose invoke() refreshes the backup.
+// Backup storage remains allocated after Unhook(). For non-native backups,
+// use RefreshBackup() before raw JNI calls while the hook is installed, or
+// use Hooked::invoke() which refreshes automatically. Off-heap backups are
+// not tracked by ART's GC after unhook.
 Status Hook(JNIEnv* env,
             jclass clazz,
             const char* name,
@@ -94,6 +96,13 @@ Status Hook(JNIEnv* env,
 
 // As Hook(), but identifies the target via a java.lang.reflect.Method.
 Status HookReflected(JNIEnv* env, jobject reflected_method, void* replacement, void** backup_out);
+
+// Refresh an installed non-native backup's declaring-class root before a raw
+// CallNonvirtual*/CallStatic*Method invocation. Hooked::invoke does this for
+// you. The call must be repeated after a moving GC; it is valid only while
+// the corresponding hook is installed.
+Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
+                     const char* signature, jmethodID backup);
 
 // Force a NON-NATIVE method to run in the interpreter so already-compiled or
 // inlined callers re-dispatch through it. Opt-in mitigation for the AOT/JIT

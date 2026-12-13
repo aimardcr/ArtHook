@@ -85,6 +85,7 @@ Hooked::~Hooked() {
 Status Hooked::install(
     JNIEnv* env, jclass clazz, const char* name, const char* signature, void* replacement) {
     if (installed()) return Status::kAlreadyHooked;
+    if (!IsInitialized()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !replacement) return Status::kInvalidArgument;
 
     ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);

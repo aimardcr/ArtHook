@@ -40,6 +40,10 @@ void SetEntryPointFromQuickCompiledCode(ArtMethodPtr m, void* p);
 
 void CopyArtMethod(ArtMethodPtr dst, ArtMethodPtr src);
 
+namespace detail {
+void RefreshBackupClass(void* backup, void* target);
+}
+
 }  // namespace arthook
 
 #endif  // ARTHOOK_ART_ARTMETHOD_H_

@@ -112,27 +112,39 @@ ArtMethodPtr ArtMethodFromReflected(JNIEnv* env, jobject reflected) {
 }
 
 uint32_t GetAccessFlags(ArtMethodPtr m) {
-    return ReadU32(m, Layout().offset_access_flags);
+    auto* field = reinterpret_cast<const uint32_t*>(
+        static_cast<const uint8_t*>(m) + Layout().offset_access_flags);
+    return __atomic_load_n(field, __ATOMIC_RELAXED);
 }
 
 void SetAccessFlags(ArtMethodPtr m, uint32_t flags) {
-    WriteU32(m, Layout().offset_access_flags, flags);
+    auto* field = reinterpret_cast<uint32_t*>(
+        static_cast<uint8_t*>(m) + Layout().offset_access_flags);
+    __atomic_store_n(field, flags, __ATOMIC_RELAXED);
 }
 
 void* GetEntryPointFromJni(ArtMethodPtr m) {
-    return reinterpret_cast<void*>(ReadUintPtr(m, Layout().offset_entry_point_jni));
+    auto* field = reinterpret_cast<const uintptr_t*>(
+        static_cast<const uint8_t*>(m) + Layout().offset_entry_point_jni);
+    return reinterpret_cast<void*>(__atomic_load_n(field, __ATOMIC_RELAXED));
 }
 
 void SetEntryPointFromJni(ArtMethodPtr m, void* p) {
-    WriteUintPtr(m, Layout().offset_entry_point_jni, reinterpret_cast<uintptr_t>(p));
+    auto* field = reinterpret_cast<uintptr_t*>(
+        static_cast<uint8_t*>(m) + Layout().offset_entry_point_jni);
+    __atomic_store_n(field, reinterpret_cast<uintptr_t>(p), __ATOMIC_RELAXED);
 }
 
 void* GetEntryPointFromQuickCompiledCode(ArtMethodPtr m) {
-    return reinterpret_cast<void*>(ReadUintPtr(m, Layout().offset_entry_point_quick_code));
+    auto* field = reinterpret_cast<const uintptr_t*>(
+        static_cast<const uint8_t*>(m) + Layout().offset_entry_point_quick_code);
+    return reinterpret_cast<void*>(__atomic_load_n(field, __ATOMIC_RELAXED));
 }
 
 void SetEntryPointFromQuickCompiledCode(ArtMethodPtr m, void* p) {
-    WriteUintPtr(m, Layout().offset_entry_point_quick_code, reinterpret_cast<uintptr_t>(p));
+    auto* field = reinterpret_cast<uintptr_t*>(
+        static_cast<uint8_t*>(m) + Layout().offset_entry_point_quick_code);
+    __atomic_store_n(field, reinterpret_cast<uintptr_t>(p), __ATOMIC_RELAXED);
 }
 
 void CopyArtMethod(ArtMethodPtr dst, ArtMethodPtr src) {
