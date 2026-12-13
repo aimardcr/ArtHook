@@ -43,6 +43,9 @@ public class HookSuiteTest {
 
         List<TestRunner.Entry> selected = r.entries();
         String only = InstrumentationRegistry.getArguments().getString("only");
+        if ("unhook_during_compiled_caller".equals(only)) {
+            ConcurrencyTests.registerUnhookStress(r);
+        }
         if (only != null && !only.isEmpty()) {
             selected = new ArrayList<>();
             for (TestRunner.Entry entry : r.entries()) {

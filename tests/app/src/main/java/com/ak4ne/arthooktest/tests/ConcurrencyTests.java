@@ -140,4 +140,30 @@ public final class ConcurrencyTests {
             }
         });
     }
+
+    // Explicitly selected by instrumentation only. This reproduces the
+    // compiled-caller crash on ART builds where unhook restores a Java method
+    // after a caller compiled against its temporary native form.
+    public static void registerUnhookStress(TestRunner r) {
+        r.add(CAT, "unhook_during_compiled_caller", 30_000, () -> {
+            Targets target = new Targets();
+            AtomicBoolean running = new AtomicBoolean(true);
+            Thread caller = new Thread(() -> {
+                int value = 0;
+                while (running.get()) value = target.argInt(value);
+            }, "compiled-caller");
+            caller.start();
+            try {
+                for (int i = 0; i < 100; i++) {
+                    NativeBridge.installOrSkip("instance_int_arg");
+                    Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"),
+                                    "unhook during compiled caller");
+                }
+            } finally {
+                running.set(false);
+                caller.join(5000);
+                Assert.expectFalse(caller.isAlive(), "caller thread stuck");
+            }
+        });
+    }
 }

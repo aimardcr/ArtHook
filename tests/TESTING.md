@@ -44,6 +44,12 @@ What each test category checks, and what SKIP reasons mean.
 | `concurrent_install_8_threads` | 8 threads each install + uninstall their own (distinct) hook 50 times. Installation path is mutex-serialized; checking the mutex doesn't deadlock. |
 | `jit_warmup_during_hook_install` | A second thread repeatedly invokes a method during JIT warmup while the hook is installed. The thread exits before unhook, avoiding ART's known stale compiled-caller path. |
 
+The destructive `unhook_during_compiled_caller` stress case is excluded from
+normal runs. On affected ART builds it crashes the test process. Run it only
+on a disposable emulator with `-e only unhook_during_compiled_caller`; it is
+the regression gate for a future dispatch design that removes the native
+method-kind transition.
+
 ## Backup
 
 | Test | What it verifies |
