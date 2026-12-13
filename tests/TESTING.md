@@ -31,6 +31,7 @@ What each test category checks, and what SKIP reasons mean.
 | `abstract_method_graceful` | Abstract method has no real implementation. Either arthook refuses the install (any non-zero status) or the install is a no-op (abstract slot isn't directly invoked through any concrete subclass's vtable). **PASS = no crash, regardless of which path.** |
 | `native_registered_via_register_natives` | Native method explicitly bound by `RegisterNatives`. Hook replaces the JNI binding; backup is the original C function pointer. |
 | `interface_default_method` | Java 8 interface `default` method on a concrete implementer. Verifies direct dispatch, backup invocation, restoration, and backup invocation after unhook. |
+| `interface_default_reflected_rejected` | A reflected interface default has no concrete implementer, so `HookReflected()` returns `kUnsupportedTarget` without changing dispatch. |
 | `interface_default_inherited` | Finds the copied default in a superclass when the requested class inherits it. |
 | `interface_default_multiple` | Finds the requested copy in a class with a static initializer, declared methods, and two default interfaces without changing the other methods. |
 | `interface_default_typed_backup` | Uses `Hooked::invoke()` for a default method and checks that a duplicate typed installation returns `kAlreadyHooked`. |

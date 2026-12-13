@@ -266,10 +266,12 @@ called the original method and dispatches normally.
 ## Caveats
 
 - Compatibility is measured per ART build, not guaranteed for every model.
-  The current 64-case suite passed without skips on emulators at every API
-  level from 26 through 36, plus Android 12 ARM32 and Android 16 ARM64 phones.
-  Concurrent `Unhook` remains unsafe as described above. Unknown OEM builds
-  may return `kNoJniBridge` for non-native hooks.
+  The current 65-case suite passed without skips on emulators at every API
+  level from 26 through 36. The preceding 64-case suite also passed on
+  Android 12 ARM32 and Android 16 ARM64 phones; the phones were unavailable
+  for the newest reflected-default test. Concurrent `Unhook` remains unsafe
+  as described above. Unknown OEM builds may return `kNoJniBridge` for
+  non-native hooks.
 - On Android 11+ default ART builds `jmethodID` is `(index << 1) | 1` (the
   `kSwapablePointer` JNI-IDs mode), not a direct `ArtMethod*`. We
   transparently round-trip through `env->ToReflectedMethod` and read the
@@ -286,7 +288,7 @@ called the original method and dispatches normally.
   `GetMethodID()` returns the interface's method. ArtHook resolves and checks
   the copied method before patching it, including copies inherited from a
   superclass. A reflected interface method alone does not identify the
-  implementing class, so `HookReflected()` cannot cover its concrete callers.
+  implementing class, so `HookReflected()` returns `kUnsupportedTarget`.
   Unknown ART layouts can still differ; verify on the target build.
 - Raw non-native backup IDs refer to class-owned method slots. ART visits
   those slots during moving GC. `RefreshBackup()` remains as a validation API
@@ -297,7 +299,7 @@ called the original method and dispatches normally.
 
 ## Test app
 
-A comprehensive test suite lives under [`tests/`](tests), 64 tests across
+A comprehensive test suite lives under [`tests/`](tests), 65 tests across
 10 categories (method kinds, modifiers, concurrency, backup, args,
 lifecycle, failure, resources, diagnostics, SSL). Open it as an Android
 Studio project, run on a device/emulator with API 26+, tap **Run all**.
