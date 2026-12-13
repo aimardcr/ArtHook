@@ -96,6 +96,9 @@ Status Hook(JNIEnv* env,
             void** backup_out);
 
 // As Hook(), but identifies the target via a java.lang.reflect.Method.
+// A reflected interface default method does not carry the concrete class
+// whose copied implementation receives virtual calls. Use Hook() with that
+// concrete class when those calls must be intercepted.
 Status HookReflected(JNIEnv* env, jobject reflected_method, void* replacement, void** backup_out);
 
 // Change only the JNI function of an installed hook. The replacement must

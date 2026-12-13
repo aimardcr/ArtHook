@@ -8,6 +8,8 @@
 
 #include <jni.h>
 
+#include <cstdint>
+
 #include "arthook/ArtHook.h"
 
 namespace arthook {
@@ -21,7 +23,8 @@ public:
                        const char* name,
                        const char* signature,
                        void* replacement,
-                       void** backup_out);
+                       void** backup_out,
+                       uint32_t* original_flags_out);
 
     static Status HookReflected(JNIEnv* env,
                                 jobject reflected,

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -42,6 +43,8 @@ struct HookEntry {
     void* original_jni_entry = nullptr;
     TrampolinePage trampoline = {};
     jclass declaring_class_ref = nullptr;  // GlobalRef pinning the class
+    std::string name;
+    std::string signature;
 };
 
 struct BackupPool {
@@ -59,6 +62,28 @@ thread_local bool g_self_test_active = false;
 std::mutex g_mutex;
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
 std::vector<BackupPool> g_backup_pools;
+
+auto FindNamedHookLocked(JNIEnv* env, jclass clazz, const char* name, const char* signature)
+    -> decltype(g_hooks.begin()) {
+    for (auto it = g_hooks.begin(); it != g_hooks.end(); ++it) {
+        const HookEntry& entry = it->second;
+        if (entry.name == name && entry.signature == signature &&
+            entry.declaring_class_ref && env->IsSameObject(clazz, entry.declaring_class_ref)) {
+            return it;
+        }
+    }
+    return g_hooks.end();
+}
+
+ArtMethodPtr ResolveInstalledTarget(JNIEnv* env, jclass clazz, const char* name,
+                                    const char* signature) {
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        auto it = FindNamedHookLocked(env, clazz, name, signature);
+        if (it != g_hooks.end()) return it->first;
+    }
+    return ArtMethodFromJniBinding(env, clazz, name, signature);
+}
 
 ArtMethodPtr AllocateTrackedBackup(JNIEnv* env) {
     if (g_backup_pools.empty() ||
@@ -230,7 +255,8 @@ int DeviceApiLevel() {
 // the hook. backup_out gets the native fn pointer, or the backup ArtMethod as
 // a jmethodID for non-native targets.
 Status InstallHookLocked(
-    JNIEnv* env, jclass declaring, ArtMethodPtr target, void* replacement, void** backup_out) {
+    JNIEnv* env, jclass declaring, const char* name, const char* signature,
+    ArtMethodPtr target, void* replacement, void** backup_out) {
     if (g_hooks.find(target) != g_hooks.end()) return Status::kAlreadyHooked;
 
     ScopedJitSuspend jit_pause;
@@ -238,6 +264,8 @@ Status InstallHookLocked(
 
     HookEntry e;
     e.target = target;
+    if (name) e.name = name;
+    if (signature) e.signature = signature;
     const int api_level = DeviceApiLevel();
     const uint32_t dont_compile =
         api_level == 26 ? kAccCompileDontBotherOreo : kAccCompileDontBother;
@@ -378,17 +406,25 @@ Status HookEngine::Hook(JNIEnv* env,
                         const char* name,
                         const char* signature,
                         void* replacement,
-                        void** backup_out) {
+                        void** backup_out,
+                        uint32_t* original_flags_out) {
     if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !replacement) {
         return Status::kInvalidArgument;
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        if (FindNamedHookLocked(env, clazz, name, signature) != g_hooks.end()) {
+            return Status::kAlreadyHooked;
+        }
     }
     ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
     if (!target) return Status::kMethodNotFound;
 
     std::lock_guard<std::mutex> lk(g_mutex);
-    Status s = InstallHookLocked(env, clazz, target, replacement, backup_out);
+    Status s = InstallHookLocked(env, clazz, name, signature, target, replacement, backup_out);
     if (s == Status::kOk) {
+        if (original_flags_out) *original_flags_out = g_hooks.at(target).original_flags;
         LOGI("Hooked %s%s (target=%p replacement=%p backup=%p)",
              name,
              signature,
@@ -414,7 +450,7 @@ Status HookEngine::HookReflected(JNIEnv* env,
     if (!declaring) return Status::kMethodNotFound;
 
     std::lock_guard<std::mutex> lk(g_mutex);
-    Status s = InstallHookLocked(env, declaring, target, replacement, backup_out);
+    Status s = InstallHookLocked(env, declaring, nullptr, nullptr, target, replacement, backup_out);
     if (declaring) env->DeleteLocalRef(declaring);
     if (s == Status::kOk) {
         LOGI("Hooked reflected method (target=%p backup=%p)",
@@ -428,7 +464,7 @@ Status HookEngine::ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
                                 const char* signature, void* replacement) {
     if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !replacement) return Status::kInvalidArgument;
-    ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
+    ArtMethodPtr target = ResolveInstalledTarget(env, clazz, name, signature);
     if (!target) return Status::kMethodNotFound;
     std::lock_guard<std::mutex> lk(g_mutex);
     if (g_hooks.find(target) == g_hooks.end()) return Status::kNotHooked;
@@ -440,7 +476,7 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* signature, jmethodID backup) {
     if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !backup) return Status::kInvalidArgument;
-    ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
+    ArtMethodPtr target = ResolveInstalledTarget(env, clazz, name, signature);
     if (!target) return Status::kMethodNotFound;
     std::lock_guard<std::mutex> lk(g_mutex);
     auto it = g_hooks.find(target);
@@ -455,7 +491,7 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
 Status HookEngine::Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature) {
     if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature) return Status::kInvalidArgument;
-    ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
+    ArtMethodPtr target = ResolveInstalledTarget(env, clazz, name, signature);
     if (!target) return Status::kMethodNotFound;
 
     std::lock_guard<std::mutex> lk(g_mutex);
@@ -498,7 +534,7 @@ Status Hook(JNIEnv* env,
             const char* signature,
             void* replacement,
             void** backup_out) {
-    return HookEngine::Hook(env, clazz, name, signature, replacement, backup_out);
+    return HookEngine::Hook(env, clazz, name, signature, replacement, backup_out, nullptr);
 }
 
 Status Hook(JNIEnv* env,
@@ -510,7 +546,7 @@ Status Hook(JNIEnv* env,
     if (!env || !class_name) return Status::kInvalidArgument;
     jclass clazz = FindClassByName(env, class_name);
     if (!clazz) return Status::kMethodNotFound;
-    Status s = HookEngine::Hook(env, clazz, name, signature, replacement, backup_out);
+    Status s = HookEngine::Hook(env, clazz, name, signature, replacement, backup_out, nullptr);
     env->DeleteLocalRef(clazz);
     return s;
 }

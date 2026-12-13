@@ -5,7 +5,7 @@
 #include <utility>
 
 #include "art/AccessFlags.h"
-#include "art/ArtMethod.h"
+#include "hook/HookEngine.h"
 #include "jvm/ClassLookup.h"
 #include "util/Log.h"
 
@@ -88,29 +88,23 @@ Status Hooked::install(
     if (!IsInitialized()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !replacement) return Status::kInvalidArgument;
 
-    ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
-    if (!target) return Status::kMethodNotFound;
-
-    uint32_t flags = GetAccessFlags(target);
-    bool is_native = (flags & kAccNative) != 0;
-    bool is_static = (flags & kAccStatic) != 0;
-
     jclass decl_global = static_cast<jclass>(env->NewGlobalRef(clazz));
     if (!decl_global) return Status::kOutOfMemory;
 
     void* backup = nullptr;
-    Status s = arthook::Hook(env, clazz, name, signature, replacement, &backup);
+    uint32_t flags = 0;
+    Status s = HookEngine::Hook(env, clazz, name, signature, replacement, &backup, &flags);
     if (s != Status::kOk) {
         env->DeleteGlobalRef(decl_global);
         return s;
     }
 
     decl_ = decl_global;
-    target_ = target;
-    is_static_ = is_static;
+    target_ = nullptr;
+    is_static_ = (flags & kAccStatic) != 0;
     name_ = name;
     sig_ = signature;
-    if (is_native) {
+    if ((flags & kAccNative) != 0) {
         backup_fn_ = backup;
         backup_jm_ = nullptr;
     } else {
