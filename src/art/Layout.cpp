@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "art/AccessFlags.h"
+#include "art/ArtMethod.h"
 #include "elf/ElfResolver.h"
 #include "probe/Probe.h"
 #include "util/Log.h"
@@ -77,8 +78,8 @@ bool BridgeUsable(uintptr_t cand) {
     return true;
 }
 
-// Methods of one class are stored contiguously, so the smallest pairwise diff
-// between Object jmethodIDs equals sizeof(ArtMethod).
+// Methods of one class are stored contiguously. JNI IDs can be odd-valued
+// indices on recent ART, so resolve each one to its underlying ArtMethod.
 size_t DiscoverArtMethodSize(JNIEnv* env, jclass object_class) {
     static constexpr struct {
         const char* name;
@@ -93,9 +94,8 @@ size_t DiscoverArtMethodSize(JNIEnv* env, jclass object_class) {
     };
     std::vector<uintptr_t> ids;
     for (const auto& p : kProbes) {
-        jmethodID id = env->GetMethodID(object_class, p.name, p.sig);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        if (id) ids.push_back(reinterpret_cast<uintptr_t>(id));
+        ArtMethodPtr am = ArtMethodFromJniBinding(env, object_class, p.name, p.sig);
+        if (am) ids.push_back(reinterpret_cast<uintptr_t>(am));
     }
     if (ids.size() < 3) {
         LOGE("size-probe: too few Object methods resolved (%zu)", ids.size());
@@ -141,17 +141,18 @@ size_t DiscoverAccessFlagsOffset(JNIEnv* env, jclass object_class, size_t am_siz
 
     const void* ams[N] = {};
     for (size_t i = 0; i < N; ++i) {
-        jmethodID id = env->GetMethodID(object_class, kMethods[i].name, kMethods[i].sig);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        if (!id) {
+        ArtMethodPtr am = ArtMethodFromJniBinding(env, object_class, kMethods[i].name,
+                                                   kMethods[i].sig);
+        if (!am) {
             LOGE("flags-probe: missing %s%s", kMethods[i].name, kMethods[i].sig);
             return static_cast<size_t>(-1);
         }
-        ams[i] = reinterpret_cast<const void*>(id);
+        ams[i] = am;
     }
 
     constexpr uint32_t kLowMask = kAccPublic | kAccFinal | kAccNative;  // 0x0111
-    for (size_t off = 0; off + 4 <= am_size; off += 4) {
+    size_t candidate = static_cast<size_t>(-1);
+    for (size_t off = 0; off + 4 <= am_size - 2 * sizeof(void*); off += 4) {
         bool ok = true;
         for (size_t i = 0; i < N; ++i) {
             uint32_t low = ReadU32(ams[i], off) & 0xFFFF;
@@ -161,16 +162,17 @@ size_t DiscoverAccessFlagsOffset(JNIEnv* env, jclass object_class, size_t am_siz
             }
         }
         if (ok) {
-            LOGI(
-                "access_flags_ offset = %zu (getClass=0x%08x notify=0x%08x "
-                "hashCode=0x%08x toString=0x%08x)",
-                off,
-                ReadU32(ams[0], off),
-                ReadU32(ams[1], off),
-                ReadU32(ams[2], off),
-                ReadU32(ams[3], off));
-            return off;
+            if (candidate != static_cast<size_t>(-1)) {
+                LOGE("flags-probe: ambiguous offsets %zu and %zu", candidate, off);
+                return static_cast<size_t>(-1);
+            }
+            candidate = off;
         }
+    }
+
+    if (candidate != static_cast<size_t>(-1)) {
+        LOGI("access_flags_ offset = %zu", candidate);
+        return candidate;
     }
 
     for (size_t i = 0; i < N; ++i)
@@ -182,15 +184,40 @@ size_t DiscoverAccessFlagsOffset(JNIEnv* env, jclass object_class, size_t am_siz
 
 // Entry offsets fall out of am_size (trailing PtrSizedFields = data_,
 // quick_code). The JNI bridge (art_quick_generic_jni_trampoline, for
-// non-native hooks) is tried in order: .dynsym symbol, an Object native's
-// quick entry, then a probe-dex native (arm64, bridge at +0x140). If all
-// fail it stays null and non-native hooks return kNoJniBridge.
+// non-native hooks) is sampled from an instance native, then looked up by
+// symbol or Object native method. If all fail, hooks return kNoJniBridge.
 struct EntryPointOffsets {
     size_t jni;
     size_t quick;
     void* jni_bridge;
     bool valid;
 };
+
+void InstanceProbeDummy(JNIEnv*, jobject) {}
+
+void* SampleInstanceNativeBridge(JNIEnv* env, size_t quick_offset) {
+    jclass instance = Probe::LoadInstanceClass(env);
+    if (!instance) return nullptr;
+
+    void* candidate = nullptr;
+    ArtMethodPtr am = ArtMethodFromJniBinding(env, instance, Probe::MethodName(), "()V");
+    if (am) {
+        uintptr_t before = ReadUintPtr(am, quick_offset);
+        JNINativeMethod native{const_cast<char*>(Probe::MethodName()), const_cast<char*>("()V"),
+                              reinterpret_cast<void*>(&InstanceProbeDummy)};
+        if (env->RegisterNatives(instance, &native, 1) == JNI_OK) {
+            uintptr_t after = ReadUintPtr(am, quick_offset);
+            LOGI("instance native probe: quick before=%p after=%p",
+                 reinterpret_cast<void*>(before), reinterpret_cast<void*>(after));
+            if (before == after && BridgeUsable(after)) {
+                candidate = reinterpret_cast<void*>(after);
+            }
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(instance);
+    return candidate;
+}
 
 EntryPointOffsets DiscoverEntryPointOffsets(JNIEnv* env, jclass object_class, size_t am_size) {
     EntryPointOffsets out{};
@@ -201,13 +228,19 @@ EntryPointOffsets DiscoverEntryPointOffsets(JNIEnv* env, jclass object_class, si
     out.quick = am_size - sizeof(void*);
     out.jni = am_size - 2 * sizeof(void*);
 
+    if (void* bridge = SampleInstanceNativeBridge(env, out.quick)) {
+        out.jni_bridge = bridge;
+        LOGI("entry offsets: jni=%zu quick=%zu bridge=%p (instance native probe)",
+             out.jni, out.quick, bridge);
+        out.valid = true;
+        return out;
+    }
+
     if (void* sym = ResolveLibartSymbol("art_quick_generic_jni_trampoline");
         sym && BridgeUsable(reinterpret_cast<uintptr_t>(sym))) {
         out.jni_bridge = sym;
         LOGI("entry offsets: jni=%zu quick=%zu bridge=%p (via .dynsym)",
-             out.jni,
-             out.quick,
-             out.jni_bridge);
+             out.jni, out.quick, out.jni_bridge);
         out.valid = true;
         return out;
     }
@@ -224,10 +257,9 @@ EntryPointOffsets DiscoverEntryPointOffsets(JNIEnv* env, jclass object_class, si
         {"getClass", "()Ljava/lang/Class;"},
     };
     for (const auto& p : kProbes) {
-        jmethodID id = env->GetMethodID(object_class, p.name, p.sig);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        if (!id) continue;
-        uintptr_t q = ReadUintPtr(reinterpret_cast<const void*>(id), out.quick);
+        ArtMethodPtr am = ArtMethodFromJniBinding(env, object_class, p.name, p.sig);
+        if (!am) continue;
+        uintptr_t q = ReadUintPtr(am, out.quick);
         if (BridgeUsable(q)) {
             out.jni_bridge = reinterpret_cast<void*>(q);
             LOGI("entry offsets: jni=%zu quick=%zu bridge=%p (from Object.%s)",
@@ -239,32 +271,6 @@ EntryPointOffsets DiscoverEntryPointOffsets(JNIEnv* env, jclass object_class, si
             return out;
         }
     }
-
-    // Probe-dex fallback: the fresh native's quick entry is the resolution
-    // trampoline; on arm64 the generic bridge is +0x140 past it. arm64-only
-    // (offset is arch-specific); never store the raw trampoline.
-#if defined(__aarch64__)
-    if (void* probe_am = Probe::SampleProbeArtMethod(env)) {
-        uintptr_t probe_quick = ReadUintPtr(probe_am, out.quick);
-        if (PointsIntoLibart(probe_quick)) {
-            void* res_sym = ResolveLibartSymbol("art_quick_resolution_trampoline");
-            bool is_resol = res_sym && reinterpret_cast<uintptr_t>(res_sym) == probe_quick;
-            // Apply if it's the resolution trampoline (or the symbol is stripped).
-            if (is_resol || !res_sym) {
-                uintptr_t adj = probe_quick + 0x140;
-                if (BridgeUsable(adj)) {
-                    out.jni_bridge = reinterpret_cast<void*>(adj);
-                    LOGI("entry offsets: jni=%zu quick=%zu bridge=%p (probe dex +0x140)",
-                         out.jni,
-                         out.quick,
-                         out.jni_bridge);
-                    out.valid = true;
-                    return out;
-                }
-            }
-        }
-    }
-#endif
 
     LOGW("no JNI bridge captured; non-native hooks unavailable on this device");
     out.valid = true;
@@ -293,10 +299,17 @@ bool DiscoverLayout(JNIEnv* env) {
     }
 
     size_t am_size = DiscoverArtMethodSize(env, object_class);
-    if (!am_size) return false;
+    if (!am_size) {
+        env->DeleteLocalRef(object_class);
+        return false;
+    }
     size_t af_off = DiscoverAccessFlagsOffset(env, object_class, am_size);
-    if (af_off == static_cast<size_t>(-1)) return false;
+    if (af_off == static_cast<size_t>(-1)) {
+        env->DeleteLocalRef(object_class);
+        return false;
+    }
     EntryPointOffsets eps = DiscoverEntryPointOffsets(env, object_class, am_size);
+    env->DeleteLocalRef(object_class);
     if (!eps.valid) return false;
 
     g_layout.art_method_size = am_size;
@@ -311,7 +324,6 @@ bool DiscoverLayout(JNIEnv* env) {
          af_off,
          eps.jni,
          eps.quick);
-    env->DeleteLocalRef(object_class);
     return true;
 }
 

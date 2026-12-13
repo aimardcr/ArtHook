@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Builds a minimal DEX at runtime with one `public static native` method,
-// injects it via InMemoryDexClassLoader, and returns the method's
-// ArtMethod* for Layout.cpp to read its quick entry. Class/method names
-// are randomized per process (DEX layout requires fixed lengths, content
-// is random). The class is dropped immediately after we read the pointer.
+// Builds minimal static-native and instance-native DEX variants at runtime.
+// Names are randomized per process (DEX layout requires fixed lengths).
 
 #include "probe/Probe.h"
 
@@ -18,7 +15,6 @@
 #include <ctime>
 #include <vector>
 
-#include "art/ArtMethod.h"
 #include "util/Log.h"
 
 namespace arthook {
@@ -192,7 +188,7 @@ void WriteU32(uint8_t* p, uint32_t v) {
     std::memcpy(p, &v, 4);
 }
 
-std::vector<uint8_t> BuildProbeDex() {
+std::vector<uint8_t> BuildProbeDex(bool is_static) {
     std::vector<uint8_t> d(kDexSize, 0);
 
     // Magic
@@ -269,12 +265,12 @@ std::vector<uint8_t> BuildProbeDex() {
     // Class data at 0xEF (uleb128 fields)
     d[0xEF] = 0;  // static_fields_size
     d[0xF0] = 0;  // instance_fields_size
-    d[0xF1] = 1;  // direct_methods_size
-    d[0xF2] = 0;  // virtual_methods_size
-    // direct_methods[0]:
+    d[0xF1] = is_static ? 1 : 0;  // direct_methods_size
+    d[0xF2] = is_static ? 0 : 1;  // virtual_methods_size
+    // Encoded method (direct for static, virtual for instance):
     d[0xF3] = 0;     // method_idx_diff = 0
-    d[0xF4] = 0x89;  // access_flags = 0x109 (uleb128 byte 1: 0x09 | 0x80)
-    d[0xF5] = 0x02;  // access_flags = 0x109 (uleb128 byte 2: 0x02)
+    d[0xF4] = is_static ? 0x89 : 0x81;  // public native, plus static if requested
+    d[0xF5] = 0x02;
     d[0xF6] = 0;     // code_off = 0 (native, no code)
     // d[0xF7] = 0 (padding)
 
@@ -342,8 +338,10 @@ jobject GetSystemClassLoader(JNIEnv* env) {
 // failure. The dex bytes must stay alive for the lifetime of the
 // classloader, we keep `dex_storage` as a static so the ByteBuffer it
 // backs doesn't get freed (only relevant on the direct-buffer path).
-jclass LoadProbeClass(JNIEnv* env) {
-    static std::vector<uint8_t> dex_storage = BuildProbeDex();
+jclass LoadProbeClass(JNIEnv* env, bool is_static) {
+    static std::vector<uint8_t> static_dex = BuildProbeDex(true);
+    static std::vector<uint8_t> instance_dex = BuildProbeDex(false);
+    const std::vector<uint8_t>& dex_storage = is_static ? static_dex : instance_dex;
 
     auto dumpException = [&](const char* where) {
         if (env->ExceptionCheck()) {
@@ -477,45 +475,12 @@ jclass LoadProbeClass(JNIEnv* env) {
 
 }  // namespace
 
-// Never actually invoked, only RegisterNatives is called. The quick
-// entry of an unresolved native stays at art_quick_resolution_trampoline
-// (in libart), which Layout.cpp adjusts by +0x140 to reach the generic
-// JNI bridge. Invoking would resolve the entry, and on Android 15 ART
-// updates the stored quick entry to point straight at this C function,
-// outside libart, breaking the bridge derivation.
-extern "C" void Probe_dummy(JNIEnv*, jclass) {}
-
-void* Probe::SampleProbeArtMethod(JNIEnv* env) {
-    if (!env) return nullptr;
-    jclass probe = LoadProbeClass(env);
-    if (!probe) return nullptr;
-
-    JNINativeMethod nm{};
-    nm.name      = const_cast<char*>(probe_names().method);
-    nm.signature = const_cast<char*>("()V");
-    nm.fnPtr     = reinterpret_cast<void*>(&Probe_dummy);
-    if (env->RegisterNatives(probe, &nm, 1) != JNI_OK) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        LOGE("Probe: RegisterNatives failed");
-        env->DeleteLocalRef(probe);
-        return nullptr;
-    }
-
-    ArtMethodPtr am = ArtMethodFromJniBinding(env, probe, probe_names().method, "()V");
-
-    // Drop our last ref to the probe class; the ArtMethodPtr we return is
-    // read once by Layout.cpp before the caller discards it.
-    env->DeleteLocalRef(probe);
-    if (!am) {
-        LOGE("Probe: failed to resolve probe ArtMethod");
-        return nullptr;
-    }
-    LOGI("Probe: probe ArtMethod = %p", am);
-    return am;
+jclass Probe::LoadClass(JNIEnv* env) {
+    return env ? LoadProbeClass(env, true) : nullptr;
 }
 
-jclass Probe::LoadClass(JNIEnv* env) {
-    return env ? LoadProbeClass(env) : nullptr;
+jclass Probe::LoadInstanceClass(JNIEnv* env) {
+    return env ? LoadProbeClass(env, false) : nullptr;
 }
 
 const char* Probe::MethodName() {
