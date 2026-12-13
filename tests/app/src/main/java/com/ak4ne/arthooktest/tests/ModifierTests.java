@@ -88,6 +88,16 @@ public final class ModifierTests {
                     "interface_default", u), "backup after unhook");
         });
 
+        r.add(CAT, "interface_default_reflected_rejected", () -> {
+            java.lang.reflect.Method method = Targets.DefaultGreeter.class
+                    .getDeclaredMethod("defaultGreet");
+            int status = NativeBridge.installHookOnReflected("interface_default", method);
+            Assert.expectEq(NativeBridge.STATUS_UNSUPPORTED_TARGET, status,
+                    "reflected default requires a concrete class");
+            Assert.expectEq("default-greet", new Targets.UsesDefault().defaultGreet(),
+                    "failed install leaves dispatch intact");
+        });
+
         r.add(CAT, "interface_default_inherited", () -> {
             Targets.DefaultChild child = new Targets.DefaultChild();
             Assert.expectEq("default-greet", child.defaultGreet(), "pre");
