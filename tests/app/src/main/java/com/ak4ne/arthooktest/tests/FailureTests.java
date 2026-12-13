@@ -36,9 +36,9 @@ public final class FailureTests {
         });
 
         r.add(CAT, "hook_before_initialize", () -> {
-            // We cannot un-initialize arthook for one test. Skip, this case
-            // is covered indirectly by the very first launch of the app.
-            Assert.skip("arthook stays initialized for process lifetime");
+            // JNI_OnLoad records this before calling Initialize.
+            Assert.expectEq(1, NativeBridge.preinitHookStatus(),
+                            "Hook before Initialize must return kNotInitialized");
         });
 
         r.add(CAT, "hook_abstract_method", () -> {

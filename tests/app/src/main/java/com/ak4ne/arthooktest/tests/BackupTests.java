@@ -58,6 +58,7 @@ public final class BackupTests {
             NativeBridge.installOrSkip("instance_string_concat");
             try {
                 for (int i = 0; i < 1000; i++) {
+                    if (i % 100 == 0) System.gc();
                     String r2 = NativeBridge.invokeBackupStringInst(
                             "instance_string_concat", t, "x" + i);
                     if (!("[x" + i + "]").equals(r2))

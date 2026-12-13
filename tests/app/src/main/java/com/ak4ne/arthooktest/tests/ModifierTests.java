@@ -16,6 +16,8 @@ public final class ModifierTests {
             try {
                 int hooked = t.syncIncrement();
                 Assert.expectEq(Targets.SENTINEL_INT, hooked, "hook return");
+                Assert.expectEq(1L, NativeBridge.lastLongArg("synchronized_method", 0),
+                                "replacement must hold the receiver monitor");
             } finally {
                 NativeBridge.uninstallHook("synchronized_method");
             }
@@ -79,10 +81,6 @@ public final class ModifierTests {
                 NativeBridge.uninstallHook("interface_default");
             }
             if (!Targets.SENTINEL_STRING.equals(hookedResult)) {
-                // Install succeeded but ART dispatched the default-method
-                // invocation past the copied ArtMethod we hooked (an
-                // Android 13+ optimization for non-overridden defaults).
-                // Hooking the interface's ArtMethod itself would be needed.
                 Assert.skip("ART dispatched past the copied default method "
                             + "(got \"" + hookedResult + "\"), known limitation");
             }

@@ -38,6 +38,7 @@ public final class NativeBridge {
 
     // Init path tests.
     public static native int    initializeAgain();
+    public static native int    preinitHookStatus();
 
     /**
      * Install a hook, but skip the test if it fails only because the JNI

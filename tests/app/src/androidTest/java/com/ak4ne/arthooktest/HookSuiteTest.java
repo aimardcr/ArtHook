@@ -1,6 +1,7 @@
 package com.ak4ne.arthooktest;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.ak4ne.arthooktest.testkit.TestResult;
 import com.ak4ne.arthooktest.testkit.TestRunner;
@@ -17,6 +18,9 @@ import com.ak4ne.arthooktest.tests.SslBypassTests;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 
@@ -37,7 +41,16 @@ public class HookSuiteTest {
         SslBypassTests.register(r);
         DiagnosticTests.register(r);
 
-        TestRunner.Summary s = r.run(r.entries(), null);
+        List<TestRunner.Entry> selected = r.entries();
+        String only = InstrumentationRegistry.getArguments().getString("only");
+        if (only != null && !only.isEmpty()) {
+            selected = new ArrayList<>();
+            for (TestRunner.Entry entry : r.entries()) {
+                if (entry.name.equals(only)) selected.add(entry);
+            }
+            assertEquals("Unknown test: " + only, 1, selected.size());
+        }
+        TestRunner.Summary s = r.run(selected, null);
 
         // Embed each FAIL/SKIP reason in the assertion message so it lands in the JUnit HTML report.
         StringBuilder sb = new StringBuilder(

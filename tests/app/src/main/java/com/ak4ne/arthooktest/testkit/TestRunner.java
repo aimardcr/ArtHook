@@ -72,6 +72,7 @@ public final class TestRunner {
         try {
             for (int i = 0; i < subset.size(); i++) {
                 Entry e = subset.get(i);
+                Log.i(TAG, "RUN test=" + e.name);
                 TestResult r = runOne(exec, e);
                 s.add(r);
                 if (listener != null) listener.onProgress(r, i, subset.size());

@@ -16,6 +16,8 @@
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
+static jint g_preinit_hook_status = -1;
+
 // Targets.nativeAddJni is bound via RegisterNatives (not name-based
 // lookup) so the "native_registered" test can verify hooking that path.
 
@@ -86,6 +88,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
 
+    g_preinit_hook_status = static_cast<jint>(
+        arthook::Hook(env, static_cast<jclass>(nullptr), nullptr, nullptr, nullptr, nullptr));
     arthook::Status s = arthook::Initialize(env);
     if (s != arthook::Status::kOk) {
         LOGE("arthook::Initialize failed at JNI_OnLoad: %s", arthook::StatusToString(s));
@@ -97,6 +101,11 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
         LOGE("Failed to register native targets, tests of native-bound methods will fail");
     }
     return JNI_VERSION_1_6;
+}
+
+JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_preinitHookStatus(
+    JNIEnv*, jclass) {
+    return g_preinit_hook_status;
 }
 
 }  // extern "C"

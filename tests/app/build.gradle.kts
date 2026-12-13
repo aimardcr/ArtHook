@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "com.ak4ne.arthooktest"
-        minSdk = 29
+        minSdk = 26
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"

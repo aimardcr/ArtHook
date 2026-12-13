@@ -125,6 +125,9 @@ jstring Hook_wrap_concat(JNIEnv* env, jobject thiz, jstring arg) {
     auto& s = State("wrap_concat_with_backup");
     s.fire_count++;
     if (!s.backup_jm || !s.declaring_class) return env->NewStringUTF("NO_BACKUP");
+    if (arthook::RefreshBackup(env, s.declaring_class, "concat",
+                               "(Ljava/lang/String;)Ljava/lang/String;", s.backup_jm)
+        != arthook::Status::kOk) return env->NewStringUTF("NO_BACKUP");
     jstring orig =
         (jstring)env->CallNonvirtualObjectMethod(thiz, s.declaring_class, s.backup_jm, arg);
     if (env->ExceptionCheck()) {
@@ -252,8 +255,14 @@ jint Hook_clinit_target(JNIEnv*, jclass) {
 }
 
 // ()I, Targets.syncIncrement
-jint Hook_synchronized(JNIEnv*, jobject) {
-    State("synchronized_method").fire_count++;
+jint Hook_synchronized(JNIEnv* env, jobject thiz) {
+    auto& s = State("synchronized_method");
+    s.fire_count++;
+    jclass thread = env->FindClass("java/lang/Thread");
+    if (!thread) return SENTINEL_INT;
+    jmethodID holds = env->GetStaticMethodID(thread, "holdsLock", "(Ljava/lang/Object;)Z");
+    if (holds) s.last_long[0] = env->CallStaticBooleanMethod(thread, holds, thiz) ? 1 : 0;
+    env->DeleteLocalRef(thread);
     return SENTINEL_INT;
 }
 
@@ -858,9 +867,13 @@ JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_invoke
     JNIEnv* env, jclass, jstring jkey, jobject thiz, jstring arg) {
     const char* c_key = env->GetStringUTFChars(jkey, nullptr);
     if (!c_key) return nullptr;
-    auto& s = State(c_key);
+    std::string key(c_key);
+    auto& s = State(key.c_str());
     env->ReleaseStringUTFChars(jkey, c_key);
     if (!s.backup_jm || !s.declaring_class) return env->NewStringUTF("NO_BACKUP");
+    const Spec* sp = FindSpec(key);
+    if (!sp || arthook::RefreshBackup(env, s.declaring_class, sp->name, sp->sig, s.backup_jm)
+                   != arthook::Status::kOk) return env->NewStringUTF("NO_BACKUP");
     // Non-virtual dispatch, required, because the backup ArtMethod shares
     // method_index_ with the target. Virtual dispatch through `thiz`'s
     // vtable would resolve to the target (hooked) ArtMethod instead.
@@ -876,9 +889,13 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_invokeBac
     JNIEnv* env, jclass, jstring jkey, jobject thiz, jint arg) {
     const char* c_key = env->GetStringUTFChars(jkey, nullptr);
     if (!c_key) return -1;
-    auto& s = State(c_key);
+    std::string key(c_key);
+    auto& s = State(key.c_str());
     env->ReleaseStringUTFChars(jkey, c_key);
     if (!s.backup_jm || !s.declaring_class) return -1;
+    const Spec* sp = FindSpec(key);
+    if (!sp || arthook::RefreshBackup(env, s.declaring_class, sp->name, sp->sig, s.backup_jm)
+                   != arthook::Status::kOk) return -1;
     jint r = env->CallNonvirtualIntMethod(thiz, s.declaring_class, s.backup_jm, arg);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();

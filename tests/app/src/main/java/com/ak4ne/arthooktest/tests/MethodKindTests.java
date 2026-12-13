@@ -228,10 +228,10 @@ public final class MethodKindTests {
     }
 
     private static void assertInstalled(String key) {
-        // Skip non-native hooks gracefully when the JNI bridge isn't captured
-        // on this device (the install returns kNoJniBridge).
+        // The first test is a required compatibility check; keep the other
+        // cases as skips so the report remains useful if the bridge is absent.
         int rc = NativeBridge.installHook(key);
-        if (rc == NativeBridge.STATUS_NO_JNI_BRIDGE)
+        if (rc == NativeBridge.STATUS_NO_JNI_BRIDGE && !key.equals("static_int_add"))
             Assert.skip("JNI bridge not available on this device; non-native hooks disabled");
         Assert.expectEq(0, rc, "installHook(" + key + ") rc");
     }
