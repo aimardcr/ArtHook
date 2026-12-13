@@ -77,14 +77,64 @@ public final class ModifierTests {
             String hookedResult;
             try {
                 hookedResult = u.defaultGreet();
+                Assert.expectEq("default-greet", NativeBridge.invokeBackupStringNoArg(
+                        "interface_default", u), "backup");
             } finally {
                 NativeBridge.uninstallHook("interface_default");
             }
-            if (!Targets.SENTINEL_STRING.equals(hookedResult)) {
-                Assert.skip("ART dispatched past the copied default method "
-                            + "(got \"" + hookedResult + "\"), known limitation");
-            }
+            Assert.expectEq(Targets.SENTINEL_STRING, hookedResult, "hooked default");
             Assert.expectEq("default-greet", u.defaultGreet(), "post");
+            Assert.expectEq("default-greet", NativeBridge.invokeBackupStringNoArg(
+                    "interface_default", u), "backup after unhook");
+        });
+
+        r.add(CAT, "interface_default_inherited", () -> {
+            Targets.DefaultChild child = new Targets.DefaultChild();
+            Assert.expectEq("default-greet", child.defaultGreet(), "pre");
+            NativeBridge.installOrSkip("interface_default_inherited");
+            try {
+                Assert.expectEq(Targets.SENTINEL_STRING, child.defaultGreet(), "hooked child");
+            } finally {
+                Assert.expectEq(0, NativeBridge.uninstallHook("interface_default_inherited"));
+            }
+            Assert.expectEq("default-greet", child.defaultGreet(), "post");
+        });
+
+        r.add(CAT, "interface_default_multiple", () -> {
+            Targets.UsesMultipleDefaults target = new Targets.UsesMultipleDefaults();
+            Assert.expectEq("first-default", target.firstDefault(), "pre first");
+            Assert.expectEq("second-default", target.secondDefault(), "pre second");
+            Assert.expectEq("own4", target.ownMethod(), "pre own");
+            NativeBridge.installOrSkip("interface_default_multiple");
+            try {
+                Assert.expectEq("first-default", target.firstDefault(), "first unaffected");
+                Assert.expectEq(Targets.SENTINEL_STRING, target.secondDefault(), "second hooked");
+                Assert.expectEq("own4", target.ownMethod(), "own unaffected");
+            } finally {
+                Assert.expectEq(0, NativeBridge.uninstallHook("interface_default_multiple"));
+            }
+            Assert.expectEq("second-default", target.secondDefault(), "post second");
+        });
+
+        r.add(CAT, "interface_default_typed_backup", () -> {
+            Targets.UsesDefault target = new Targets.UsesDefault();
+            Assert.expectEq("default-greet", NativeBridge.typedDefaultRoundTrip(target),
+                    "typed backup and duplicate install");
+            Assert.expectEq("default-greet", target.defaultGreet(), "post");
+        });
+
+        r.add(CAT, "interface_default_replace", () -> {
+            Targets.UsesDefault target = new Targets.UsesDefault();
+            NativeBridge.installOrSkip("interface_default");
+            try {
+                Assert.expectEq(0, NativeBridge.replaceDefaultHook(), "replace status");
+                Assert.expectEq("<alternate>", target.defaultGreet(), "replacement");
+                Assert.expectEq("default-greet", NativeBridge.invokeBackupStringNoArg(
+                        "interface_default", target), "backup after replace");
+            } finally {
+                Assert.expectEq(0, NativeBridge.uninstallHook("interface_default"));
+            }
+            Assert.expectEq("default-greet", target.defaultGreet(), "post");
         });
 
         r.add(CAT, "parent_child_polymorphism", () -> {

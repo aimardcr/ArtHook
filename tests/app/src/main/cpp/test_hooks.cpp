@@ -302,6 +302,9 @@ jstring Hook_interface_default(JNIEnv* env, jobject) {
     State("interface_default").fire_count++;
     return env->NewStringUTF(SENTINEL_STRING);
 }
+jstring Hook_interface_default_alternate(JNIEnv* env, jobject) {
+    return env->NewStringUTF("<alternate>");
+}
 
 // ()Ljava/lang/String;, Targets.Child.describe
 jstring Hook_child_describe(JNIEnv* env, jobject) {
@@ -560,6 +563,16 @@ const Spec kSpecs[] = {
      "defaultGreet",
      "()Ljava/lang/String;",
      reinterpret_cast<void*>(&Hook_interface_default)},
+    {"interface_default_inherited",
+     "com/ak4ne/arthooktest/Targets$DefaultChild",
+     "defaultGreet",
+     "()Ljava/lang/String;",
+     reinterpret_cast<void*>(&Hook_interface_default)},
+    {"interface_default_multiple",
+     "com/ak4ne/arthooktest/Targets$UsesMultipleDefaults",
+     "secondDefault",
+     "()Ljava/lang/String;",
+     reinterpret_cast<void*>(&Hook_interface_default)},
     {"child_describe",
      "com/ak4ne/arthooktest/Targets$Child",
      "describe",
@@ -808,6 +821,17 @@ JNIEXPORT jboolean JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_toggl
     return s == arthook::Status::kOk ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_replaceDefaultHook(
+    JNIEnv* env, jclass) {
+    jclass clazz = env->FindClass("com/ak4ne/arthooktest/Targets$UsesDefault");
+    if (!clazz) return static_cast<jint>(arthook::Status::kMethodNotFound);
+    arthook::Status status = arthook::ReplaceHook(
+        env, clazz, "defaultGreet", "()Ljava/lang/String;",
+        reinterpret_cast<void*>(&Hook_interface_default_alternate));
+    env->DeleteLocalRef(clazz);
+    return static_cast<jint>(status);
+}
+
 JNIEXPORT void JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_resetState(JNIEnv* env,
                                                                                   jclass,
                                                                                   jstring jkey) {
@@ -916,6 +940,35 @@ JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_invoke
     return r;
 }
 
+JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_invokeBackupStringNoArg(
+    JNIEnv* env, jclass, jstring jkey, jobject thiz) {
+    const char* c_key = env->GetStringUTFChars(jkey, nullptr);
+    if (!c_key) return nullptr;
+    std::string key(c_key);
+    env->ReleaseStringUTFChars(jkey, c_key);
+    const Spec* sp = FindSpec(key);
+    auto& s = State(key.c_str());
+    if (!sp || !s.backup_jm) return env->NewStringUTF("NO_BACKUP");
+    jclass clazz = s.declaring_class ? s.declaring_class : env->FindClass(sp->clazz);
+    if (!clazz) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return env->NewStringUTF("NO_CLASS");
+    }
+    if (s.installed && arthook::RefreshBackup(env, clazz, sp->name, sp->sig, s.backup_jm)
+                           != arthook::Status::kOk) {
+        if (!s.declaring_class) env->DeleteLocalRef(clazz);
+        return env->NewStringUTF("NO_BACKUP");
+    }
+    jstring result = static_cast<jstring>(
+        env->CallNonvirtualObjectMethod(thiz, clazz, s.backup_jm));
+    if (!s.declaring_class) env->DeleteLocalRef(clazz);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return env->NewStringUTF("EXC");
+    }
+    return result;
+}
+
 JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_invokeBackupIntInst(
     JNIEnv* env, jclass, jstring jkey, jobject thiz, jint arg) {
     const char* c_key = env->GetStringUTFChars(jkey, nullptr);
@@ -973,6 +1026,32 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_typedBack
     status = hook.release(env);
     if (status != arthook::Status::kOk) return -100 - static_cast<jint>(status);
     return value;
+}
+
+JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_typedDefaultRoundTrip(
+    JNIEnv* env, jclass, jobject target) {
+    jclass clazz = env->FindClass("com/ak4ne/arthooktest/Targets$UsesDefault");
+    if (!clazz) return nullptr;
+    arthook::Hooked first;
+    arthook::Status status = first.install(
+        env, clazz, "defaultGreet", "()Ljava/lang/String;",
+        reinterpret_cast<void*>(&Hook_interface_default));
+    if (status != arthook::Status::kOk) {
+        env->DeleteLocalRef(clazz);
+        return env->NewStringUTF("INSTALL_FAILED");
+    }
+    arthook::Hooked second;
+    arthook::Status duplicate = second.install(
+        env, clazz, "defaultGreet", "()Ljava/lang/String;",
+        reinterpret_cast<void*>(&Hook_interface_default));
+    env->DeleteLocalRef(clazz);
+    jstring original = first.invoke<jstring>(env, target);
+    arthook::Status released = first.release(env);
+    if (duplicate != arthook::Status::kAlreadyHooked || released != arthook::Status::kOk) {
+        if (original) env->DeleteLocalRef(original);
+        return env->NewStringUTF("STATE_FAILED");
+    }
+    return original;
 }
 
 JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_defaultDispatchPaths(

@@ -11,6 +11,7 @@ public final class NativeBridge {
     public static native int    installHookOnReflected(String testKey, java.lang.reflect.Method m);
     public static native int    uninstallHook(String testKey);
     public static native boolean toggleIntPassthrough(boolean passthrough);
+    public static native int    replaceDefaultHook();
     public static native void   resetState(String testKey);
     public static native boolean targetIsNative(String testKey);
 
@@ -29,6 +30,8 @@ public final class NativeBridge {
 
     // Backup invocation (works for both native and non-native targets).
     public static native String invokeBackupStringInst(String testKey, Object thiz, String arg);
+    public static native String invokeBackupStringNoArg(String testKey, Object thiz);
+    public static native String typedDefaultRoundTrip(Object thiz);
     public static native int    invokeBackupIntInst(String testKey, Object thiz, int arg);
     public static native int    typedBackupRoundTrip(Object thiz, int arg);
     public static native String defaultDispatchPaths(Object thiz);

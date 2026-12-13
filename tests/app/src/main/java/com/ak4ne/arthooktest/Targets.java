@@ -91,6 +91,17 @@ public final class Targets {
         default String defaultGreet() { return "default-greet"; }
     }
     public static class UsesDefault implements DefaultGreeter {}
+    public static class DefaultChild extends UsesDefault {}
+    public interface FirstDefault {
+        default String firstDefault() { return "first-default"; }
+    }
+    public interface SecondDefault {
+        default String secondDefault() { return "second-default"; }
+    }
+    public static class UsesMultipleDefaults implements FirstDefault, SecondDefault {
+        static int marker = 4;
+        public String ownMethod() { return "own" + marker; }
+    }
 
     // Abstract.
     public static abstract class WithAbstract {
