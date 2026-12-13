@@ -233,10 +233,10 @@ A hook installation does the following:
    so quick callers go through it before reaching JNI.
 
 `Unhook()` restores the saved access flags and entry points and releases the
-declaring-class GlobalRef. The RX trampoline page and the backup ArtMethod
-slot are intentionally leaked, invocation is lock-free, so a thread may still
-be executing the trampoline. One page + one slot per unhook, so avoid tight
-hook/unhook loops at runtime.
+declaring-class GlobalRef. The trampoline slot and backup ArtMethod slot are
+retained because invocation is lock-free and a thread may still use them.
+Trampoline slots are packed into pages; repeated hook/unhook cycles eventually
+consume additional pages.
 
 ## Threading
 
@@ -263,9 +263,11 @@ called the original method and dispatches normally.
 ## Caveats
 
 - Compatibility is measured per ART build, not guaranteed for every model.
-  The 59-case suite has completed on Android 8.0 and 9 x86, Android 12 ARM32
-  and x86_64, and Android 16 ARM64 and x86_64. Android 8.0/9 had 59 passes;
-  the other builds had 58 passes and 1 interface-default skip. The JIT commit
+  The current 60-case suite completed on Android 8.0 and 9 x86, Android 12
+  ARM32 and x86_64, and Android 16 x86_64. Android 8.0/9 had 60 passes; the
+  other builds had 59 passes and 1 interface-default skip. The preceding
+  59-case suite also passed on an Android 16 ARM64 phone; that phone was
+  disconnected before the current build could be rerun. The JIT commit
   crash observed in earlier repeated runs did not recur in 30 repeated full
   runs each on the Android 8.0 and 12 emulators after JIT quiescence was added.
   Concurrent `Unhook` remains unsafe as described above.
@@ -291,7 +293,7 @@ called the original method and dispatches normally.
 
 ## Test app
 
-A comprehensive test suite lives under [`tests/`](tests), 59 tests across
+A comprehensive test suite lives under [`tests/`](tests), 60 tests across
 10 categories (method kinds, modifiers, concurrency, backup, args,
 lifecycle, failure, resources, diagnostics, SSL). Open it as an Android
 Studio project, run on a device/emulator with API 26+, tap **Run all**.

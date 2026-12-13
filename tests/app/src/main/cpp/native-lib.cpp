@@ -90,7 +90,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
 
     g_preinit_hook_status = static_cast<jint>(
         arthook::Hook(env, static_cast<jclass>(nullptr), nullptr, nullptr, nullptr, nullptr));
-    arthook::Status s = arthook::Initialize(env);
+    arthook::Status s = arthook::Initialize(env, true);
     if (s != arthook::Status::kOk) {
         LOGE("arthook::Initialize failed at JNI_OnLoad: %s", arthook::StatusToString(s));
     } else {

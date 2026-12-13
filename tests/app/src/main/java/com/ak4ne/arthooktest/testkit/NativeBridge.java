@@ -39,6 +39,7 @@ public final class NativeBridge {
 
     // Init path tests.
     public static native int    initializeAgain();
+    public static native int    verifyAgain();
     public static native int    preinitHookStatus();
 
     /**

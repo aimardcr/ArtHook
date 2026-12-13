@@ -68,12 +68,17 @@ bool RunSelfTest(JNIEnv* env) {
             bool hook_fired = g_hook_ran.load() == kHookMagic;
             bool backup_ok = g_orig_ran.load() == kOrigMagic;
 
-            Unhook(env, cls, name, "()V");
-            g_orig_ran = 0;
-            g_hook_ran = 0;
-            env->CallStaticVoidMethod(cls, mid);  // -> original again
-            if (env->ExceptionCheck()) env->ExceptionClear();
-            bool restored = g_orig_ran.load() == kOrigMagic && g_hook_ran.load() != kHookMagic;
+            Status unhook_status = Unhook(env, cls, name, "()V");
+            bool restored = false;
+            if (unhook_status == Status::kOk) {
+                g_orig_ran = 0;
+                g_hook_ran = 0;
+                env->CallStaticVoidMethod(cls, mid);  // -> original again
+                if (env->ExceptionCheck()) env->ExceptionClear();
+                restored = g_orig_ran.load() == kOrigMagic && g_hook_ran.load() != kHookMagic;
+            } else {
+                LOGE("SelfTest: Unhook failed (%s)", StatusToString(unhook_status));
+            }
 
             if (hook_fired && backup_ok && restored) {
                 result = true;

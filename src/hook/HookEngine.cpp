@@ -41,10 +41,18 @@ struct HookEntry {
     jclass declaring_class_ref = nullptr;  // GlobalRef pinning the class
 };
 
-// Atomic: read unlocked at the top of Hook/Unhook, written under g_mutex.
+// Initializers are serialized separately because the self-test calls Hook
+// and Unhook, which take g_mutex. Only the self-test thread may use those
+// operations before initialization is published to other threads.
 std::atomic<bool> g_initialized{false};
+std::mutex g_init_mutex;
+thread_local bool g_self_test_active = false;
 std::mutex g_mutex;
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
+
+bool ReadyForHook() {
+    return g_initialized.load() || g_self_test_active;
+}
 
 // ART's ScopedJitSuspend drains queued and active compilations before a
 // method changes between Java and native. Without it, JitCodeCache::Commit
@@ -238,17 +246,26 @@ jclass DeclaringClassOfReflected(JNIEnv* env, jobject reflected) {
 
 Status HookEngine::Initialize(JNIEnv* env, bool verify) {
     if (!env) return Status::kInvalidArgument;
-    {
+    std::lock_guard<std::mutex> init_lk(g_init_mutex);
+    if (!g_initialized) {
         std::lock_guard<std::mutex> lk(g_mutex);
-        if (g_initialized) return Status::kOk;
         if (!DiscoverLayout(env)) return Status::kLayoutDiscoveryFailed;
-        g_initialized = true;  // publish under g_mutex; readers acquire it before g_layout
-        LOGI("HookEngine initialized");
     }
-    // Self-test runs after releasing g_mutex (it calls Hook/Unhook, which lock).
-    if (verify && !RunSelfTest(env)) {
-        LOGE("HookEngine: self-test failed; hooking may not work on this device");
-        return Status::kInternalError;
+    // Run every requested verification, including one requested after an
+    // earlier unverified Initialize(). Do not publish a first initialization
+    // until the test passes. The test itself uses Hook/Unhook on this thread.
+    if (verify) {
+        g_self_test_active = true;
+        bool passed = RunSelfTest(env);
+        g_self_test_active = false;
+        if (!passed) {
+            LOGE("HookEngine: self-test failed; hooking may not work on this device");
+            return Status::kInternalError;
+        }
+    }
+    if (!g_initialized) {
+        g_initialized = true;
+        LOGI("HookEngine initialized");
     }
     return Status::kOk;
 }
@@ -263,7 +280,7 @@ Status HookEngine::Hook(JNIEnv* env,
                         const char* signature,
                         void* replacement,
                         void** backup_out) {
-    if (!g_initialized) return Status::kNotInitialized;
+    if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !replacement) {
         return Status::kInvalidArgument;
     }
@@ -287,7 +304,7 @@ Status HookEngine::HookReflected(JNIEnv* env,
                                  jobject reflected,
                                  void* replacement,
                                  void** backup_out) {
-    if (!g_initialized) return Status::kNotInitialized;
+    if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !reflected || !replacement) return Status::kInvalidArgument;
     ArtMethodPtr target = ArtMethodFromReflected(env, reflected);
     if (!target) return Status::kMethodNotFound;
@@ -310,7 +327,7 @@ Status HookEngine::HookReflected(JNIEnv* env,
 
 Status HookEngine::ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
                                 const char* signature, void* replacement) {
-    if (!g_initialized) return Status::kNotInitialized;
+    if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !replacement) return Status::kInvalidArgument;
     ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
     if (!target) return Status::kMethodNotFound;
@@ -322,7 +339,7 @@ Status HookEngine::ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
 
 Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* signature, jmethodID backup) {
-    if (!g_initialized) return Status::kNotInitialized;
+    if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !backup) return Status::kInvalidArgument;
     ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
     if (!target) return Status::kMethodNotFound;
@@ -337,7 +354,7 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
 }
 
 Status HookEngine::Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature) {
-    if (!g_initialized) return Status::kNotInitialized;
+    if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature) return Status::kInvalidArgument;
     ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
     if (!target) return Status::kMethodNotFound;
@@ -358,9 +375,9 @@ Status HookEngine::Unhook(JNIEnv* env, jclass clazz, const char* name, const cha
         SetAccessFlags(target, e.original_flags);
     }
 
-    // Leak backup_storage and the trampoline page: invocation is lock-free,
-    // so a thread may still be in the thunk, freeing it would be a UAF.
-    // One page + slot per unhook, so avoid tight hook/unhook loops.
+    // Retain the backup slot and pooled trampoline slot: invocation is
+    // lock-free, so a thread may still use either after the transition.
+    // Repeated hook/unhook cycles consume more slots and eventually pages.
     if (e.declaring_class_ref) env->DeleteGlobalRef(e.declaring_class_ref);
 
     g_hooks.erase(it);

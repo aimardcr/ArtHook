@@ -30,8 +30,8 @@ enum class Status {
 // Discovers the ArtMethod layout. Call once per process before any Hook().
 // Idempotent. With `verify`, also confirms hooking works on this device by
 // installing and invoking an internal sentinel, returning kInternalError if
-// that fails (so a wrong layout discovery is caught at init, not on a real
-// hook).
+// that fails. A first verified initialization is not published until the
+// self-test passes; later verified calls rerun the test.
 Status Initialize(JNIEnv* env, bool verify = false);
 
 // Internal: required by the AttachToJavaVM template below. Not public API.

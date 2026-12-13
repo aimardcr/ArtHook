@@ -95,6 +95,7 @@ object/null/large-string/array shapes.
 | `wrong_signature` | Class+name exist but signature doesn't match, same error code. |
 | `null_replacement` | Passing `nullptr` as the replacement → `kInvalidArgument`. |
 | `initialize_twice_is_ok` | Second `arthook::Initialize(env)` returns `kOk` (idempotent). |
+| `verify_after_initialize` | A later `Initialize(env, true)` reruns the device self-test and returns `kOk`. The test app also uses verified initialization at library load. |
 | `hook_before_initialize` | JNI_OnLoad records a Hook call before Initialize; the suite checks it returns `kNotInitialized`. |
 | `hook_abstract_method` | Same as the Modifier-category variant. Mustn't crash. |
 

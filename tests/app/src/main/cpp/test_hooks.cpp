@@ -943,4 +943,9 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_initializ
     return static_cast<jint>(arthook::Initialize(env));
 }
 
+JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_verifyAgain(JNIEnv* env,
+                                                                                   jclass) {
+    return static_cast<jint>(arthook::Initialize(env, true));
+}
+
 }  // extern "C"

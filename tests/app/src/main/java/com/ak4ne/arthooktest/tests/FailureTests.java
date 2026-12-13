@@ -35,6 +35,10 @@ public final class FailureTests {
             Assert.expectEq(0, rc, "second Initialize");
         });
 
+        r.add(CAT, "verify_after_initialize", () -> {
+            Assert.expectEq(0, NativeBridge.verifyAgain(), "late verified Initialize");
+        });
+
         r.add(CAT, "hook_before_initialize", () -> {
             // JNI_OnLoad records this before calling Initialize.
             Assert.expectEq(1, NativeBridge.preinitHookStatus(),
