@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Builds minimal static-native and instance-native DEX variants at runtime.
+// Builds minimal static-native, instance-native, and static-Java DEX variants.
 // Names are randomized per process (DEX layout requires fixed lengths).
 
 #include "probe/Probe.h"
@@ -163,7 +163,7 @@ uint32_t Adler32(const uint8_t* data, size_t len) {
 
 // ---- DEX builder --------------------------------------------------------
 //
-// Hand-laid 360-byte DEX. Layout (offsets in hex):
+// Hand-laid native DEX. Layout (offsets in hex):
 //   0x000 header (0x70 bytes)
 //   0x070 string_ids (4 * 4 = 16 bytes)
 //   0x080 type_ids (3 * 4 = 12 bytes)
@@ -176,10 +176,13 @@ uint32_t Adler32(const uint8_t* data, size_t len) {
 //   0x0F8 map_list (4 + 9*12 = 112 bytes)
 //   0x168 end
 //
-// Class: public Larthook/Probe; extends Ljava/lang/Object;
-// Method: public static native void probe()V
+// The Java variant adds a 22-byte code_item at 0xF8, moves map_list to
+// 0x110, and ends at 0x18C. Its method is public static int probe()I.
 
-constexpr size_t kDexSize = 0x168;
+constexpr size_t kNativeDexSize = 0x168;
+constexpr size_t kJavaDexSize = 0x18C;
+
+enum class ProbeKind { kNativeStatic, kNativeInstance, kJavaStatic };
 
 void WriteU16(uint8_t* p, uint16_t v) {
     std::memcpy(p, &v, 2);
@@ -188,8 +191,12 @@ void WriteU32(uint8_t* p, uint32_t v) {
     std::memcpy(p, &v, 4);
 }
 
-std::vector<uint8_t> BuildProbeDex(bool is_static) {
-    std::vector<uint8_t> d(kDexSize, 0);
+std::vector<uint8_t> BuildProbeDex(ProbeKind kind) {
+    const bool is_static = kind != ProbeKind::kNativeInstance;
+    const bool is_java = kind == ProbeKind::kJavaStatic;
+    const size_t dex_size = is_java ? kJavaDexSize : kNativeDexSize;
+    const uint32_t map_off = is_java ? 0x110 : 0xF8;
+    std::vector<uint8_t> d(dex_size, 0);
 
     // Magic
     std::memcpy(d.data(), "dex\n035\0", 8);
@@ -197,12 +204,12 @@ std::vector<uint8_t> BuildProbeDex(bool is_static) {
     // d[12..31] = signature (filled later)
 
     // Header fields starting at 0x20
-    WriteU32(&d[0x20], kDexSize);    // file_size
+    WriteU32(&d[0x20], static_cast<uint32_t>(dex_size));  // file_size
     WriteU32(&d[0x24], 0x70);        // header_size
     WriteU32(&d[0x28], 0x12345678);  // endian_tag (little-endian)
     WriteU32(&d[0x2C], 0);           // link_size
     WriteU32(&d[0x30], 0);           // link_off
-    WriteU32(&d[0x34], 0xF8);        // map_off
+    WriteU32(&d[0x34], map_off);
     WriteU32(&d[0x38], 4);           // string_ids_size
     WriteU32(&d[0x3C], 0x70);        // string_ids_off
     WriteU32(&d[0x40], 3);           // type_ids_size
@@ -215,34 +222,34 @@ std::vector<uint8_t> BuildProbeDex(bool is_static) {
     WriteU32(&d[0x5C], 0x98);        // method_ids_off
     WriteU32(&d[0x60], 1);           // class_defs_size
     WriteU32(&d[0x64], 0xA0);        // class_defs_off
-    WriteU32(&d[0x68], 0xA8);        // data_size (0x168 - 0xC0)
+    WriteU32(&d[0x68], static_cast<uint32_t>(dex_size - 0xC0));  // data_size
     WriteU32(&d[0x6C], 0xC0);        // data_off
 
     // String IDs (4 entries, each is an offset into string_data)
-    WriteU32(&d[0x70], 0xC0);  // "Larthook/Probe;"
-    WriteU32(&d[0x74], 0xD1);  // "Ljava/lang/Object;"
-    WriteU32(&d[0x78], 0xE5);  // "V"
+    WriteU32(&d[0x70], is_java ? 0xE5 : 0xC0);
+    WriteU32(&d[0x74], is_java ? 0xC0 : 0xD1);
+    WriteU32(&d[0x78], is_java ? 0xD1 : 0xE5);
     WriteU32(&d[0x7C], 0xE8);  // "probe"
 
-    // Type IDs (3 entries, each is a string idx)
-    WriteU32(&d[0x80], 0);  // Larthook/Probe;
-    WriteU32(&d[0x84], 1);  // Ljava/lang/Object;
-    WriteU32(&d[0x88], 2);  // V
+    // The Java variant's "I" sorts before class descriptors in string_ids.
+    WriteU32(&d[0x80], 0);
+    WriteU32(&d[0x84], 1);
+    WriteU32(&d[0x88], 2);
 
     // Proto IDs (1 entry: shorty, return, params_off)
-    WriteU32(&d[0x8C], 2);  // shorty_idx → "V"
-    WriteU32(&d[0x90], 2);  // return_type_idx → V
+    WriteU32(&d[0x8C], is_java ? 0 : 2);  // shorty_idx
+    WriteU32(&d[0x90], is_java ? 0 : 2);  // return_type_idx
     WriteU32(&d[0x94], 0);  // parameters_off → none
 
     // Method IDs (1 entry: class_idx u16, proto_idx u16, name_idx u32)
-    WriteU16(&d[0x98], 0);  // class_idx → Larthook/Probe;
-    WriteU16(&d[0x9A], 0);  // proto_idx → ()V
+    WriteU16(&d[0x98], is_java ? 1 : 0);  // class_idx
+    WriteU16(&d[0x9A], 0);  // proto_idx → ()V or ()I
     WriteU32(&d[0x9C], 3);  // name_idx → "probe"
 
     // Class Defs (1 entry, 32 bytes)
-    WriteU32(&d[0xA0], 0);           // class_idx → Larthook/Probe;
+    WriteU32(&d[0xA0], is_java ? 1 : 0);  // class_idx
     WriteU32(&d[0xA4], 0x0001);      // access_flags = ACC_PUBLIC
-    WriteU32(&d[0xA8], 1);           // superclass_idx → Ljava/lang/Object;
+    WriteU32(&d[0xA8], is_java ? 2 : 1);  // superclass_idx
     WriteU32(&d[0xAC], 0);           // interfaces_off
     WriteU32(&d[0xB0], 0xFFFFFFFF);  // source_file_idx → NO_INDEX
     WriteU32(&d[0xB4], 0);           // annotations_off
@@ -258,7 +265,7 @@ std::vector<uint8_t> BuildProbeDex(bool is_static) {
     d[0xD1] = 18;
     std::memcpy(&d[0xD2], "Ljava/lang/Object;", 18);
     d[0xE5] = 1;
-    d[0xE6] = 'V';
+    d[0xE6] = is_java ? 'I' : 'V';
     d[0xE8] = 5;
     std::memcpy(&d[0xE9], probe_names().method, 5);
 
@@ -269,15 +276,33 @@ std::vector<uint8_t> BuildProbeDex(bool is_static) {
     d[0xF2] = is_static ? 0 : 1;  // virtual_methods_size
     // Encoded method (direct for static, virtual for instance):
     d[0xF3] = 0;     // method_idx_diff = 0
-    d[0xF4] = is_static ? 0x89 : 0x81;  // public native, plus static if requested
-    d[0xF5] = 0x02;
-    d[0xF6] = 0;     // code_off = 0 (native, no code)
+    if (is_java) {
+        d[0xF4] = 0x09;  // public static
+        d[0xF5] = 0xF8;  // code_off = 0xF8 (uleb128)
+        d[0xF6] = 0x01;
+    } else {
+        d[0xF4] = is_static ? 0x89 : 0x81;  // public native, plus static
+        d[0xF5] = 0x02;
+        d[0xF6] = 0;  // code_off = 0 (native, no code)
+    }
     // d[0xF7] = 0 (padding)
 
-    // Map list at 0xF8 (size + 9 entries of 12 bytes each)
-    WriteU32(&d[0xF8], 9);
+    if (is_java) {
+        WriteU16(&d[0xF8], 1);        // registers_size
+        WriteU16(&d[0xFA], 0);        // ins_size
+        WriteU16(&d[0xFC], 0);        // outs_size
+        WriteU16(&d[0xFE], 0);        // tries_size
+        WriteU32(&d[0x100], 0);       // debug_info_off
+        WriteU32(&d[0x104], 3);       // insns_size in 16-bit code units
+        WriteU16(&d[0x108], 0x0013);  // const/16 v0, #42
+        WriteU16(&d[0x10A], 42);
+        WriteU16(&d[0x10C], 0x000F);  // return v0
+    }
+
+    // Map list: 9 native entries, or 10 with the Java code_item.
+    WriteU32(&d[map_off], is_java ? 10 : 9);
     auto map = [&](size_t entry_idx, uint16_t type, uint32_t size, uint32_t off) {
-        size_t p = 0xFC + entry_idx * 12;
+        size_t p = map_off + 4 + entry_idx * 12;
         WriteU16(&d[p], type);
         WriteU16(&d[p + 2], 0);
         WriteU32(&d[p + 4], size);
@@ -291,13 +316,14 @@ std::vector<uint8_t> BuildProbeDex(bool is_static) {
     map(5, 0x0006, 1, 0xA0);  // CLASS_DEF_ITEM
     map(6, 0x2002, 4, 0xC0);  // STRING_DATA_ITEM
     map(7, 0x2000, 1, 0xEF);  // CLASS_DATA_ITEM
-    map(8, 0x1000, 1, 0xF8);  // MAP_LIST
+    if (is_java) map(8, 0x2001, 1, 0xF8);  // CODE_ITEM
+    map(is_java ? 9 : 8, 0x1000, 1, map_off);  // MAP_LIST
 
     // Signature = SHA-1 of bytes [32, end)
-    Sha1(d.data() + 32, kDexSize - 32, &d[12]);
+    Sha1(d.data() + 32, dex_size - 32, &d[12]);
 
     // Checksum = Adler-32 of bytes [12, end) (signature + everything after)
-    uint32_t cs = Adler32(d.data() + 12, kDexSize - 12);
+    uint32_t cs = Adler32(d.data() + 12, dex_size - 12);
     WriteU32(&d[8], cs);
 
     return d;
@@ -338,10 +364,13 @@ jobject GetSystemClassLoader(JNIEnv* env) {
 // failure. The dex bytes must stay alive for the lifetime of the
 // classloader, we keep `dex_storage` as a static so the ByteBuffer it
 // backs doesn't get freed (only relevant on the direct-buffer path).
-jclass LoadProbeClass(JNIEnv* env, bool is_static) {
-    static std::vector<uint8_t> static_dex = BuildProbeDex(true);
-    static std::vector<uint8_t> instance_dex = BuildProbeDex(false);
-    const std::vector<uint8_t>& dex_storage = is_static ? static_dex : instance_dex;
+jclass LoadProbeClass(JNIEnv* env, ProbeKind kind) {
+    static std::vector<uint8_t> static_dex = BuildProbeDex(ProbeKind::kNativeStatic);
+    static std::vector<uint8_t> instance_dex = BuildProbeDex(ProbeKind::kNativeInstance);
+    static std::vector<uint8_t> java_dex = BuildProbeDex(ProbeKind::kJavaStatic);
+    const std::vector<uint8_t>& dex_storage =
+        kind == ProbeKind::kNativeStatic ? static_dex :
+        kind == ProbeKind::kNativeInstance ? instance_dex : java_dex;
 
     auto dumpException = [&](const char* where) {
         if (env->ExceptionCheck()) {
@@ -476,11 +505,15 @@ jclass LoadProbeClass(JNIEnv* env, bool is_static) {
 }  // namespace
 
 jclass Probe::LoadClass(JNIEnv* env) {
-    return env ? LoadProbeClass(env, true) : nullptr;
+    return env ? LoadProbeClass(env, ProbeKind::kNativeStatic) : nullptr;
 }
 
 jclass Probe::LoadInstanceClass(JNIEnv* env) {
-    return env ? LoadProbeClass(env, false) : nullptr;
+    return env ? LoadProbeClass(env, ProbeKind::kNativeInstance) : nullptr;
+}
+
+jclass Probe::LoadJavaClass(JNIEnv* env) {
+    return env ? LoadProbeClass(env, ProbeKind::kJavaStatic) : nullptr;
 }
 
 const char* Probe::MethodName() {

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Device preflight: hook a fresh sentinel native, invoke it, confirm the
-// replacement and backup both fire, then unhook and confirm restoration.
-// Catches a wrong layout discovery on this device before the consumer hooks
-// anything real, turning a would-be crash into a clean kOk/failure result.
+// Device preflight: exercise both native and Java method dispatch, including
+// backup invocation and restoration, on fresh private probe classes.
 
 #include "hook/SelfTest.h"
 
@@ -19,10 +17,13 @@ namespace {
 
 constexpr jint kOrigMagic = 0x0A10A1;
 constexpr jint kHookMagic = 0x0B20B2;
+constexpr jint kJavaOrigMagic = 42;
+constexpr jint kJavaHookMagic = 77;
 
 std::atomic<jint> g_orig_ran{0};
 std::atomic<jint> g_hook_ran{0};
 void* g_backup = nullptr;
+std::atomic<bool> g_java_hook_ran{false};
 
 void SelfTestOrig(JNIEnv*, jclass) { g_orig_ran.store(kOrigMagic); }
 
@@ -30,6 +31,75 @@ void SelfTestHook(JNIEnv* env, jclass cls) {
     g_hook_ran.store(kHookMagic);
     // Prove the backup is callable from inside the replacement.
     if (g_backup) reinterpret_cast<void (*)(JNIEnv*, jclass)>(g_backup)(env, cls);
+}
+
+jint SelfTestJavaHook(JNIEnv*, jclass) {
+    g_java_hook_ran = true;
+    return kJavaHookMagic;
+}
+
+bool RunJavaSelfTest(JNIEnv* env) {
+    jclass cls = Probe::LoadJavaClass(env);
+    if (!cls) {
+        LOGE("SelfTest: could not load Java probe class");
+        return false;
+    }
+    const char* name = Probe::MethodName();
+    jmethodID mid = env->GetStaticMethodID(cls, name, "()I");
+    if (!mid || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        LOGE("SelfTest: could not resolve Java probe method");
+        return false;
+    }
+
+    jint original = env->CallStaticIntMethod(cls, mid);
+    bool original_ok = !env->ExceptionCheck() && original == kJavaOrigMagic;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (!original_ok) {
+        env->DeleteLocalRef(cls);
+        LOGE("SelfTest: Java probe did not return its original value");
+        return false;
+    }
+
+    void* backup = nullptr;
+    Status hook_status = Hook(env, cls, name, "()I",
+                              reinterpret_cast<void*>(&SelfTestJavaHook), &backup);
+    if (hook_status != Status::kOk) {
+        env->DeleteLocalRef(cls);
+        LOGE("SelfTest: Java Hook failed (%s)", StatusToString(hook_status));
+        return false;
+    }
+
+    g_java_hook_ran = false;
+    jint hooked = env->CallStaticIntMethod(cls, mid);
+    bool hook_ok = !env->ExceptionCheck() && hooked == kJavaHookMagic && g_java_hook_ran.load();
+    if (env->ExceptionCheck()) env->ExceptionClear();
+
+    bool backup_ok = false;
+    if (backup && RefreshBackup(env, cls, name, "()I", reinterpret_cast<jmethodID>(backup))
+                      == Status::kOk) {
+        jint backed_up = env->CallStaticIntMethod(cls, reinterpret_cast<jmethodID>(backup));
+        backup_ok = !env->ExceptionCheck() && backed_up == kJavaOrigMagic;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+
+    Status unhook_status = Unhook(env, cls, name, "()I");
+    bool restored = false;
+    if (unhook_status == Status::kOk) {
+        jint after = env->CallStaticIntMethod(cls, mid);
+        restored = !env->ExceptionCheck() && after == kJavaOrigMagic;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    } else {
+        LOGE("SelfTest: Java Unhook failed (%s)", StatusToString(unhook_status));
+    }
+    env->DeleteLocalRef(cls);
+
+    bool passed = hook_ok && backup_ok && restored;
+    if (passed) LOGI("SelfTest: Java dispatch verified on this device");
+    else LOGE("SelfTest: Java dispatch failed: hook=%d backup=%d restore=%d",
+              hook_ok, backup_ok, restored);
+    return passed;
 }
 
 }  // namespace
@@ -91,7 +161,7 @@ bool RunSelfTest(JNIEnv* env) {
     }
 
     env->DeleteLocalRef(cls);
-    return result;
+    return result && RunJavaSelfTest(env);
 }
 
 }  // namespace arthook

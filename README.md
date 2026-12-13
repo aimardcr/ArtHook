@@ -156,7 +156,7 @@ enum class Status { kOk, kNotInitialized, kLayoutDiscoveryFailed,
                     kInternalError, kJitSuspendUnavailable,
                     kSuspendAllUnavailable };
 
-Status Initialize(JNIEnv* env, bool verify = false);  // verify self-tests hooking
+Status Initialize(JNIEnv* env, bool verify = false);  // verify native and Java hooks
 Status Hook(JNIEnv* env, jclass clazz, const char* name, const char* sig,
             void* replacement, void** backup_out);
 Status HookReflected(JNIEnv* env, jobject reflected_method,
@@ -198,6 +198,9 @@ We never hardcode `ArtMethod` offsets per Android version. Instead, at
 If the layout checks fail or return an ambiguous result, `Initialize()`
 returns `kLayoutDiscoveryFailed` and the library refuses to install hooks.
 Bridge discovery can fail separately while native hooks remain available.
+`Initialize(env, true)` also hooks fresh native and Java probe methods, checks
+their backups and restoration, and reports a failed probe before publishing
+first-time readiness.
 
 The implementation lives in [`src/art/Layout.cpp`](src/art/Layout.cpp) and
 is the most safety-critical part of the codebase.

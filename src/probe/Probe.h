@@ -21,6 +21,9 @@ public:
     // A separate DEX variant with an instance native method. Its class is
     // kept alive by the returned local reference while Layout samples it.
     static jclass LoadInstanceClass(JNIEnv* env);
+    // A Java method with signature ()I and body `return 42`, loaded in its
+    // own classloader for non-native hook verification.
+    static jclass LoadJavaClass(JNIEnv* env);
     static const char* MethodName();
 };
 
