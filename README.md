@@ -15,8 +15,8 @@ found. See the test results and limitations below.
 
 - Replace a supported Java method's implementation with a C function of matching
   JNI signature.
-- Hand back a callable "backup" `jmethodID` that invokes the original
-  unmodified method.
+- Hand back a callable backup for the original method: a `jmethodID` for a
+  Java target or a JNI function pointer for a native target.
 - Serialize hook installation and removal across threads.
 - Survive ART layout changes across Android releases by **discovering**
   `ArtMethod` field offsets at initialization time rather than hardcoding
@@ -266,15 +266,10 @@ called the original method and dispatches normally.
 ## Caveats
 
 - Compatibility is measured per ART build, not guaranteed for every model.
-  The current 60-case suite completed on Android 8.0 and 9 x86, Android 12
-  ARM32 and x86_64, and Android 16 x86_64. Android 8.0/9 had 60 passes; the
-  other builds had 59 passes and 1 interface-default skip. The preceding
-  59-case suite also passed on an Android 16 ARM64 phone; that phone was
-  disconnected before the current build could be rerun. The JIT commit
-  crash observed in earlier repeated runs did not recur in 30 repeated full
-  runs each on the Android 8.0 and 12 emulators after JIT quiescence was added.
-  Concurrent `Unhook` remains unsafe as described above.
-  Unknown OEM builds may return `kNoJniBridge` for non-native hooks.
+  The current 64-case suite passed without skips on emulators at every API
+  level from 26 through 36, plus Android 12 ARM32 and Android 16 ARM64 phones.
+  Concurrent `Unhook` remains unsafe as described above. Unknown OEM builds
+  may return `kNoJniBridge` for non-native hooks.
 - On Android 11+ default ART builds `jmethodID` is `(index << 1) | 1` (the
   `kSwapablePointer` JNI-IDs mode), not a direct `ArtMethod*`. We
   transparently round-trip through `env->ToReflectedMethod` and read the
@@ -286,9 +281,13 @@ called the original method and dispatches normally.
   AOT inlines never fall out. Hook a method before it goes hot. `Deoptimize`
   is an opt-in, best-effort way to force a caller through the interpreter where
   ART exposes the needed entry point.
-- Interface `default` methods are not reliably intercepted. The suite skips
-  this case on the tested Android 12/16 builds because calls bypassed both a
-  patched copied method and a directly patched interface method.
+- For interface `default` methods, pass the concrete implementing class to
+  `Hook()`. ART can dispatch through a copied method in that class while
+  `GetMethodID()` returns the interface's method. ArtHook resolves and checks
+  the copied method before patching it, including copies inherited from a
+  superclass. A reflected interface method alone does not identify the
+  implementing class, so `HookReflected()` cannot cover its concrete callers.
+  Unknown ART layouts can still differ; verify on the target build.
 - Raw non-native backup IDs refer to class-owned method slots. ART visits
   those slots during moving GC. `RefreshBackup()` remains as a validation API
   for installed hooks; callers no longer need it for GC safety. Backup slots
@@ -298,7 +297,7 @@ called the original method and dispatches normally.
 
 ## Test app
 
-A comprehensive test suite lives under [`tests/`](tests), 60 tests across
+A comprehensive test suite lives under [`tests/`](tests), 64 tests across
 10 categories (method kinds, modifiers, concurrency, backup, args,
 lifecycle, failure, resources, diagnostics, SSL). Open it as an Android
 Studio project, run on a device/emulator with API 26+, tap **Run all**.
