@@ -26,6 +26,7 @@ enum class Status {
     kJitSuspendUnavailable,  // ART cannot be quiesced for a method-kind change
     kSuspendAllUnavailable,  // ART mutators cannot be suspended for patching
     kGcCriticalSectionUnavailable,  // ART cannot exclude GC while copying a method
+    kUnsupportedTarget,  // the target cannot be identified by this API
 };
 
 // Discovers the ArtMethod layout. Call once per process before any Hook().
@@ -97,8 +98,8 @@ Status Hook(JNIEnv* env,
 
 // As Hook(), but identifies the target via a java.lang.reflect.Method.
 // A reflected interface default method does not carry the concrete class
-// whose copied implementation receives virtual calls. Use Hook() with that
-// concrete class when those calls must be intercepted.
+// whose copied implementation receives virtual calls. Returns
+// kUnsupportedTarget for that method; use Hook() with the concrete class.
 Status HookReflected(JNIEnv* env, jobject reflected_method, void* replacement, void** backup_out);
 
 // Change only the JNI function of an installed hook. The replacement must

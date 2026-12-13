@@ -443,6 +443,9 @@ Status HookEngine::HookReflected(JNIEnv* env,
     if (!env || !reflected || !replacement) return Status::kInvalidArgument;
     ArtMethodPtr target = ArtMethodFromReflected(env, reflected);
     if (!target) return Status::kMethodNotFound;
+    // The reflected interface method identifies no concrete copied method.
+    // Installing on that slot can report success while dispatch bypasses it.
+    if (GetAccessFlags(target) & kAccDefault) return Status::kUnsupportedTarget;
 
     // The method's storage belongs to its declaring class. Do not install a
     // hook if we cannot keep that class alive.
@@ -610,6 +613,8 @@ const char* StatusToString(Status s) {
             return "kSuspendAllUnavailable";
         case Status::kGcCriticalSectionUnavailable:
             return "kGcCriticalSectionUnavailable";
+        case Status::kUnsupportedTarget:
+            return "kUnsupportedTarget";
     }
     return "<unknown>";
 }
