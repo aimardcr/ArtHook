@@ -289,10 +289,12 @@ called the original method and dispatches normally.
 - Interface `default` methods are not reliably intercepted. The suite skips
   this case on the tested Android 12/16 builds because calls bypassed both a
   patched copied method and a directly patched interface method.
-- Raw non-native backup IDs refer to off-heap method copies. Call
-  `RefreshBackup()` before each raw JNI invocation while the hook is installed,
-  or use `Hooked::invoke()`. ART does not track these copies through moving GC
-  after unhook.
+- Raw non-native backup IDs refer to class-owned method slots. ART visits
+  those slots during moving GC. `RefreshBackup()` remains as a validation API
+  for installed hooks; callers no longer need it for GC safety. Backup slots
+  remain allocated after unhook so returned IDs stay valid. ArtHook retains
+  one private class and class loader for every 256 non-native backups created
+  over the process lifetime.
 
 ## Test app
 

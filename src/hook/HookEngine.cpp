@@ -17,6 +17,8 @@
 #include <cstdlib>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "art/AccessFlags.h"
 #include "art/ArtMethod.h"
@@ -24,6 +26,7 @@
 #include "elf/ElfResolver.h"
 #include "hook/SelfTest.h"
 #include "jvm/ClassLookup.h"
+#include "probe/Probe.h"
 #include "trampoline/Trampoline.h"
 #include "util/Log.h"
 
@@ -41,6 +44,12 @@ struct HookEntry {
     jclass declaring_class_ref = nullptr;  // GlobalRef pinning the class
 };
 
+struct BackupPool {
+    jclass holder_ref = nullptr;  // Pins ART-tracked method array and DEX loader.
+    std::vector<ArtMethodPtr> slots;
+    unsigned next = 0;
+};
+
 // Initializers are serialized separately because the self-test calls Hook
 // and Unhook, which take g_mutex. Only the self-test thread may use those
 // operations before initialization is published to other threads.
@@ -49,6 +58,37 @@ std::mutex g_init_mutex;
 thread_local bool g_self_test_active = false;
 std::mutex g_mutex;
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
+std::vector<BackupPool> g_backup_pools;
+
+ArtMethodPtr AllocateTrackedBackup(JNIEnv* env) {
+    if (g_backup_pools.empty() ||
+        g_backup_pools.back().next == Probe::kBackupPoolSize) {
+        jclass holder = Probe::LoadBackupPoolClass(env);
+        if (!holder) return nullptr;
+        jclass ref = static_cast<jclass>(env->NewGlobalRef(holder));
+        env->DeleteLocalRef(holder);
+        if (!ref) return nullptr;
+        BackupPool pool;
+        pool.holder_ref = ref;
+        pool.slots.reserve(Probe::kBackupPoolSize);
+        // Resolve every slot while the holder still has its original DEX
+        // metadata. Once a slot is replaced with a backup, ART's method-name
+        // lookup must never scan the holder's altered method array again.
+        for (unsigned i = 0; i < Probe::kBackupPoolSize; ++i) {
+            char name[6];
+            Probe::BackupPoolMethodName(i, name);
+            ArtMethodPtr slot = ArtMethodFromJniBinding(env, ref, name, "()V");
+            if (!slot) {
+                env->DeleteGlobalRef(ref);
+                return nullptr;
+            }
+            pool.slots.push_back(slot);
+        }
+        g_backup_pools.push_back(std::move(pool));
+    }
+    BackupPool& pool = g_backup_pools.back();
+    return pool.slots[pool.next++];
+}
 
 bool ReadyForHook() {
     return g_initialized.load() || g_self_test_active;
@@ -112,6 +152,70 @@ private:
     bool active_ = false;
 };
 
+void** BionicTls() {
+    void** tls = nullptr;
+#if defined(__aarch64__)
+    __asm__("mrs %0, tpidr_el0" : "=r"(tls));
+#elif defined(__arm__)
+    __asm__("mrc p15, 0, %0, c13, c0, 3" : "=r"(tls));
+#elif defined(__i386__)
+    __asm__("movl %%gs:0, %0" : "=r"(tls));
+#elif defined(__x86_64__)
+    __asm__("mov %%fs:0, %0" : "=r"(tls));
+#endif
+    return tls;
+}
+
+// ART's method copy requires GC exclusion as well as mutator suspension.
+// Both enum values 10 represent a GC exclusion cause and a fake collector
+// across AOSP API 26-36 (Debugger or AddRemoveAppImageSpace). The fake
+// collector occupies ART's GC slot without running a collection.
+class ScopedGCCriticalSection {
+public:
+    explicit ScopedGCCriticalSection(bool required) {
+        if (!required) return;
+        static auto ctor = reinterpret_cast<void (*)(void*, void*, int, int)>(
+            ResolveLibartSymbol("_ZN3art2gc23ScopedGCCriticalSectionC1EPNS_6ThreadENS0_7GcCauseENS0_13CollectorTypeE"));
+        if (!ctor) {
+            ctor = reinterpret_cast<void (*)(void*, void*, int, int)>(
+                ResolveLibartSymbol("_ZN3art2gc23ScopedGCCriticalSectionC2EPNS_6ThreadENS0_7GcCauseENS0_13CollectorTypeE"));
+        }
+        static auto dtor = reinterpret_cast<void (*)(void*)>(
+            ResolveLibartSymbol("_ZN3art2gc23ScopedGCCriticalSectionD1Ev"));
+        if (!dtor) {
+            dtor = reinterpret_cast<void (*)(void*)>(
+                ResolveLibartSymbol("_ZN3art2gc23ScopedGCCriticalSectionD2Ev"));
+        }
+        if (!ctor || !dtor) {
+            LOGE("GC guard unavailable: ctor=%p dtor=%p", reinterpret_cast<void*>(ctor),
+                 reinterpret_cast<void*>(dtor));
+            return;
+        }
+        // Bionic reserves TLS slot 7 for art::Thread::Current() on all
+        // supported ABIs. ART reads this slot directly on Android.
+        void** tls = BionicTls();
+        void* self = tls ? tls[7] : nullptr;
+        if (!self) {
+            LOGE("GC guard unavailable: current ART thread is null");
+            return;
+        }
+        dtor_ = dtor;
+        ctor(storage_, self, 10, 10);
+        active_ = true;
+    }
+    ~ScopedGCCriticalSection() {
+        if (active_) dtor_(storage_);
+    }
+    bool active() const { return active_; }
+    ScopedGCCriticalSection(const ScopedGCCriticalSection&) = delete;
+    ScopedGCCriticalSection& operator=(const ScopedGCCriticalSection&) = delete;
+
+private:
+    alignas(16) unsigned char storage_[64] = {};
+    void (*dtor_)(void*) = nullptr;
+    bool active_ = false;
+};
+
 int DeviceApiLevel() {
     static const int level = [] {
         char value[PROP_VALUE_MAX] = {};
@@ -119,16 +223,6 @@ int DeviceApiLevel() {
         return std::atoi(value);
     }();
     return level;
-}
-
-void* AllocateArtMethodSlot() {
-    void* p = nullptr;
-    if (posix_memalign(&p, 16, Layout().art_method_size) != 0) return nullptr;
-    return p;
-}
-
-void FreeArtMethodSlot(void* p) {
-    std::free(p);
 }
 
 // Install a hook on `target`. Caller holds g_mutex. `declaring` (may be null)
@@ -147,21 +241,23 @@ Status InstallHookLocked(
     const int api_level = DeviceApiLevel();
     const uint32_t dont_compile =
         api_level == 26 ? kAccCompileDontBotherOreo : kAccCompileDontBother;
-    // Allocate and pin before taking the exclusive mutator lock. JNI calls and
-    // page allocation must not run while all Java threads are suspended.
-    e.backup_storage = AllocateArtMethodSlot();
-    if (!e.backup_storage) return Status::kOutOfMemory;
+    // Use a method slot owned by a private class, so ART's root visitor updates
+    // the copied method's declaring-class GcRoot during moving collections.
+    // All JNI calls and allocations happen before suspending mutator threads.
+    const bool needs_backup = (GetAccessFlags(target) & kAccNative) == 0;
+    if (needs_backup) {
+        e.backup_storage = AllocateTrackedBackup(env);
+        if (!e.backup_storage) return Status::kOutOfMemory;
+    }
 
     e.trampoline = BuildTrampoline(replacement);
     if (!e.trampoline.entry) {
-        FreeArtMethodSlot(e.backup_storage);
         return Status::kTrampolineAllocFailed;
     }
     if (env && declaring) {
         e.declaring_class_ref = static_cast<jclass>(env->NewGlobalRef(declaring));
         if (!e.declaring_class_ref) {
             FreeTrampoline(e.trampoline);
-            FreeArtMethodSlot(e.backup_storage);
             return Status::kOutOfMemory;
         }
     }
@@ -169,6 +265,12 @@ Status InstallHookLocked(
     bool was_native = false;
     Status transition = Status::kOk;
     {
+        ScopedGCCriticalSection gc_guard(needs_backup);
+        if (needs_backup && !gc_guard.active()) {
+            if (e.declaring_class_ref) env->DeleteGlobalRef(e.declaring_class_ref);
+            FreeTrampoline(e.trampoline);
+            return Status::kGcCriticalSectionUnavailable;
+        }
         ScopedSuspendAll mutator_pause;
         if (!mutator_pause.active()) {
             transition = Status::kSuspendAllUnavailable;
@@ -177,12 +279,14 @@ Status InstallHookLocked(
             e.original_quick_entry = GetEntryPointFromQuickCompiledCode(target);
             e.original_jni_entry = GetEntryPointFromJni(target);
             was_native = (e.original_flags & kAccNative) != 0;
-            if (!was_native && !Layout().jni_bridge_quick_entry) {
+            if (was_native == needs_backup) {
+                transition = Status::kInternalError;
+            } else if (!was_native && !Layout().jni_bridge_quick_entry) {
                 transition = Status::kNoJniBridge;
             } else {
                 if (!was_native) {
                     CopyArtMethod(e.backup_storage, target);
-                    // The off-heap copy must not be scheduled for JIT compilation.
+                    // The backup must not be scheduled for JIT compilation.
                     SetAccessFlags(e.backup_storage, e.original_flags | dont_compile);
                 }
                 uint32_t flags = e.original_flags & ~kAccHookClearMask;
@@ -202,12 +306,7 @@ Status InstallHookLocked(
     if (transition != Status::kOk) {
         if (e.declaring_class_ref) env->DeleteGlobalRef(e.declaring_class_ref);
         FreeTrampoline(e.trampoline);
-        FreeArtMethodSlot(e.backup_storage);
         return transition;
-    }
-    if (was_native) {
-        FreeArtMethodSlot(e.backup_storage);
-        e.backup_storage = nullptr;
     }
 
     if (backup_out) {
@@ -349,7 +448,7 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
     if (ArtMethodToMethodId(it->second.backup_storage) != backup) {
         return Status::kInvalidArgument;
     }
-    detail::RefreshBackupClass(it->second.backup_storage, target);
+    // ART now tracks this root through the holder class's method array.
     return Status::kOk;
 }
 
@@ -375,9 +474,8 @@ Status HookEngine::Unhook(JNIEnv* env, jclass clazz, const char* name, const cha
         SetAccessFlags(target, e.original_flags);
     }
 
-    // Retain the backup slot and pooled trampoline slot: invocation is
+    // Retain the backup pool and pooled trampoline slot: invocation is
     // lock-free, so a thread may still use either after the transition.
-    // Repeated hook/unhook cycles consume more slots and eventually pages.
     if (e.declaring_class_ref) env->DeleteGlobalRef(e.declaring_class_ref);
 
     g_hooks.erase(it);
@@ -474,6 +572,8 @@ const char* StatusToString(Status s) {
             return "kJitSuspendUnavailable";
         case Status::kSuspendAllUnavailable:
             return "kSuspendAllUnavailable";
+        case Status::kGcCriticalSectionUnavailable:
+            return "kGcCriticalSectionUnavailable";
     }
     return "<unknown>";
 }

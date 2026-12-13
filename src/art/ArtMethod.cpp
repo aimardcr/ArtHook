@@ -153,10 +153,10 @@ void CopyArtMethod(ArtMethodPtr dst, ArtMethodPtr src) {
 
 namespace detail {
 void RefreshBackupClass(void* backup, void* target) {
-    if (!backup || !target) return;
-    // declaring_class_ is a 4-byte GcRoot at offset 0; copy it from the live
-    // (GC-tracked) target so a moving GC can't leave the backup's copy stale.
-    std::memcpy(backup, target, sizeof(uint32_t));
+    (void)backup;
+    (void)target;
+    // Retained for binary compatibility. Class-owned backup roots are tracked
+    // by ART and must not be overwritten during a concurrent collection.
 }
 }  // namespace detail
 

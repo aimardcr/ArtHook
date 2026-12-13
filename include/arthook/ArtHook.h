@@ -25,6 +25,7 @@ enum class Status {
     kInternalError,
     kJitSuspendUnavailable,  // ART cannot be quiesced for a method-kind change
     kSuspendAllUnavailable,  // ART mutators cannot be suspended for patching
+    kGcCriticalSectionUnavailable,  // ART cannot exclude GC while copying a method
 };
 
 // Discovers the ArtMethod layout. Call once per process before any Hook().
@@ -75,10 +76,8 @@ Status AttachToJavaVM(Fn&& body) {
 //     env->CallNonvirtual*Method(thiz, declaringClass, backup, args...)
 //     or CallStatic*Method for static targets. Plain virtual Call*Method
 //     re-resolves to the patched target and infinitely recurses.
-// Backup storage remains allocated after Unhook(). For non-native backups,
-// use RefreshBackup() before raw JNI calls while the hook is installed, or
-// use Hooked::invoke() which refreshes automatically. Off-heap backups are
-// not tracked by ART's GC after unhook.
+// Backup storage remains allocated after Unhook(). Non-native backups occupy
+// class-owned ArtMethod slots tracked by ART's GC, including after unhook.
 Status Hook(JNIEnv* env,
             jclass clazz,
             const char* name,
@@ -105,10 +104,9 @@ Status HookReflected(JNIEnv* env, jobject reflected_method, void* replacement, v
 Status ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
                    const char* signature, void* replacement);
 
-// Refresh an installed non-native backup's declaring-class root before a raw
-// CallNonvirtual*/CallStatic*Method invocation. Hooked::invoke does this for
-// you. The call must be repeated after a moving GC; it is valid only while
-// the corresponding hook is installed.
+// Validate that a raw backup belongs to the installed hook. Kept for source
+// compatibility; GC refresh is no longer needed because ART tracks backups.
+// Returns kNotHooked after the hook is removed.
 Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* signature, jmethodID backup);
 
@@ -120,8 +118,8 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
 // the needed libart symbol is stripped.
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 
-// Restore the original. Backup remains callable, subject to the off-heap GC
-// limitation above. For a non-native target, an in-flight invocation may
+// Restore the original. Backup storage remains valid. For a non-native target,
+// an in-flight invocation may
 // retain the JNI path after restoration and crash. Quiesce all callers before
 // unhooking; see README.md's Threading section.
 Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature);

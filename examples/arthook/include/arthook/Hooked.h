@@ -16,9 +16,8 @@
 
 namespace arthook {
 
-// Internal: re-sync the backup ArtMethod's declaring-class ref from the live
-// target before invoking it (a moving GC can otherwise leave the off-heap
-// backup's copy stale). No-op on null. Used by Hooked::invoke(). Not public.
+// Kept for compatibility with older static-library consumers. Backups now
+// live in ART-tracked method arrays, so this operation does nothing.
 namespace detail {
 void RefreshBackupClass(void* backup, void* target);
 }
@@ -48,9 +47,16 @@ public:
                    const char* signature,
                    void* replacement);
 
-    // Unhook and release the GlobalRef. Required before destruction (we
-    // have no JNIEnv in the destructor). Calling on an uninstalled
-    // handle is a no-op returning kOk.
+    // Switch the installed JNI callback without restoring the target's ART
+    // method kind. A typed callback can forward to invoke() to run the
+    // original while other threads are still calling the target.
+    Status replace(JNIEnv* env, void* replacement);
+
+    // Unhook and release the GlobalRef. Quiesce callers of a non-native
+    // target first; replace() with a forwarding callback can keep calls
+    // behaving normally while the hook remains installed. Required before
+    // destruction (we have no JNIEnv in the destructor). Calling on an
+    // uninstalled handle is a no-op returning kOk.
     Status release(JNIEnv* env);
 
     bool installed() const { return decl_ != nullptr; }
@@ -69,7 +75,7 @@ public:
 private:
     void* backup_fn_ = nullptr;      // valid when target was native
     jmethodID backup_jm_ = nullptr;  // valid when target was non-native
-    void* target_ = nullptr;         // live target ArtMethod (for backup refresh)
+    void* target_ = nullptr;         // retained for class layout compatibility
     jclass decl_ = nullptr;          // GlobalRef of declaring class
     bool is_static_ = false;
     std::string name_;
@@ -90,8 +96,7 @@ Ret Hooked::invoke(JNIEnv* env, jobject thiz, Args... args) const {
         return reinterpret_cast<FnInstance>(backup_fn_)(env, thiz, args...);
     }
 
-    // Non-native: keep the off-heap backup's class ref fresh against moving GC.
-    detail::RefreshBackupClass(reinterpret_cast<void*>(backup_jm_), target_);
+    // ART visits the backup's class-owned ArtMethod slot during moving GC.
 
 #define ARTHOOK_DISPATCH(Suffix)                                              \
     (is_static_ ? env->CallStatic##Suffix##Method(decl_, backup_jm_, args...) \

@@ -23,13 +23,16 @@ enum class Status {
     kNoJniBridge,       // non-native target but no JNI bridge was captured
     kDeoptUnavailable,  // Deoptimize() can't run: needed libart symbol stripped
     kInternalError,
+    kJitSuspendUnavailable,  // ART cannot be quiesced for a method-kind change
+    kSuspendAllUnavailable,  // ART mutators cannot be suspended for patching
+    kGcCriticalSectionUnavailable,  // ART cannot exclude GC while copying a method
 };
 
 // Discovers the ArtMethod layout. Call once per process before any Hook().
 // Idempotent. With `verify`, also confirms hooking works on this device by
-// installing and invoking an internal sentinel, returning kInternalError if
-// that fails (so a wrong layout discovery is caught at init, not on a real
-// hook).
+// hooking private native and Java probes, returning kInternalError if either
+// fails. A first verified initialization is not published until the
+// self-test passes; later verified calls rerun the test.
 Status Initialize(JNIEnv* env, bool verify = false);
 
 // Internal: required by the AttachToJavaVM template below. Not public API.
@@ -73,8 +76,8 @@ Status AttachToJavaVM(Fn&& body) {
 //     env->CallNonvirtual*Method(thiz, declaringClass, backup, args...)
 //     or CallStatic*Method for static targets. Plain virtual Call*Method
 //     re-resolves to the patched target and infinitely recurses.
-// Backup stays callable after Unhook(). For non-native backups under a moving
-// GC, prefer the Hooked wrapper, whose invoke() refreshes the backup.
+// Backup storage remains allocated after Unhook(). Non-native backups occupy
+// class-owned ArtMethod slots tracked by ART's GC, including after unhook.
 Status Hook(JNIEnv* env,
             jclass clazz,
             const char* name,
@@ -95,6 +98,18 @@ Status Hook(JNIEnv* env,
 // As Hook(), but identifies the target via a java.lang.reflect.Method.
 Status HookReflected(JNIEnv* env, jobject reflected_method, void* replacement, void** backup_out);
 
+// Change only the JNI function of an installed hook. The replacement must
+// have the same JNI signature. An invocation already in progress may finish
+// through the previous function. This does not restore the ArtMethod kind.
+Status ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
+                   const char* signature, void* replacement);
+
+// Validate that a raw backup belongs to the installed hook. Kept for source
+// compatibility; GC refresh is no longer needed because ART tracks backups.
+// Returns kNotHooked after the hook is removed.
+Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
+                     const char* signature, jmethodID backup);
+
 // Force a NON-NATIVE method to run in the interpreter so already-compiled or
 // inlined callers re-dispatch through it. Opt-in mitigation for the AOT/JIT
 // inline gap: to make a hooked method fire from a caller that inlined it,
@@ -103,7 +118,10 @@ Status HookReflected(JNIEnv* env, jobject reflected_method, void* replacement, v
 // the needed libart symbol is stripped.
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 
-// Restore the original. Backup remains callable.
+// Restore the original. Backup storage remains valid. For a non-native target,
+// an in-flight invocation may
+// retain the JNI path after restoration and crash. Quiesce all callers before
+// unhooking; see README.md's Threading section.
 Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 Status Unhook(JNIEnv* env, const char* class_name, const char* name, const char* signature);
 

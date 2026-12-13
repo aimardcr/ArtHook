@@ -182,7 +182,7 @@ uint32_t Adler32(const uint8_t* data, size_t len) {
 constexpr size_t kNativeDexSize = 0x168;
 constexpr size_t kJavaDexSize = 0x18C;
 
-enum class ProbeKind { kNativeStatic, kNativeInstance, kJavaStatic };
+enum class ProbeKind { kNativeStatic, kNativeInstance, kJavaStatic, kBackupPool };
 
 void WriteU16(uint8_t* p, uint16_t v) {
     std::memcpy(p, &v, 2);
@@ -329,6 +329,101 @@ std::vector<uint8_t> BuildProbeDex(ProbeKind kind) {
     return d;
 }
 
+std::vector<uint8_t> BuildBackupPoolDex() {
+    constexpr uint32_t count = Probe::kBackupPoolSize;
+    constexpr uint32_t strings = count + 3;  // class, Object, V, methods
+    constexpr uint32_t string_ids_off = 0x70;
+    constexpr uint32_t type_ids_off = string_ids_off + strings * 4;
+    constexpr uint32_t proto_ids_off = type_ids_off + 3 * 4;
+    constexpr uint32_t method_ids_off = proto_ids_off + 12;
+    constexpr uint32_t class_defs_off = method_ids_off + count * 8;
+    constexpr uint32_t data_off = class_defs_off + 32;
+    std::vector<uint8_t> d(data_off, 0);
+
+    auto append_string = [&](const char* value, uint8_t len) {
+        uint32_t offset = static_cast<uint32_t>(d.size());
+        d.push_back(len);  // All strings are short ASCII, so this is uleb128.
+        d.insert(d.end(), value, value + len);
+        d.push_back(0);
+        return offset;
+    };
+    uint32_t offset = append_string(probe_names().descriptor, 15);
+    WriteU32(&d[string_ids_off], offset);
+    offset = append_string("Ljava/lang/Object;", 18);
+    WriteU32(&d[string_ids_off + 4], offset);
+    offset = append_string("V", 1);
+    WriteU32(&d[string_ids_off + 8], offset);
+    for (uint32_t i = 0; i < count; ++i) {
+        char name[6];
+        Probe::BackupPoolMethodName(i, name);
+        offset = append_string(name, 5);
+        WriteU32(&d[string_ids_off + (i + 3) * 4], offset);
+        const uint32_t method = method_ids_off + i * 8;
+        WriteU16(&d[method], 0);
+        WriteU16(&d[method + 2], 0);
+        WriteU32(&d[method + 4], i + 3);
+    }
+    const uint32_t class_data_off = static_cast<uint32_t>(d.size());
+    // Instance methods do not initialize the holder during JNI lookup. On
+    // ARM, initialization can enqueue a delayed trampoline fixup that scans
+    // the method array after a slot has become a backup for another class.
+    d.insert(d.end(), {0, 0, 0, 0x80, 0x02});  // 256 virtual methods.
+    for (uint32_t i = 0; i < count; ++i) {
+        d.insert(d.end(), {static_cast<uint8_t>(i == 0 ? 0 : 1),
+                           0x81, 0x02, 0});  // public native, no code.
+    }
+    while (d.size() % 4) d.push_back(0);
+    const uint32_t map_off = static_cast<uint32_t>(d.size());
+    d.resize(map_off + 4 + 9 * 12, 0);
+    WriteU32(&d[map_off], 9);
+    auto map = [&](uint32_t i, uint16_t type, uint32_t size, uint32_t off) {
+        uint32_t p = map_off + 4 + i * 12;
+        WriteU16(&d[p], type);
+        WriteU32(&d[p + 4], size);
+        WriteU32(&d[p + 8], off);
+    };
+    map(0, 0x0000, 1, 0);
+    map(1, 0x0001, strings, string_ids_off);
+    map(2, 0x0002, 3, type_ids_off);
+    map(3, 0x0003, 1, proto_ids_off);
+    map(4, 0x0005, count, method_ids_off);
+    map(5, 0x0006, 1, class_defs_off);
+    map(6, 0x2002, strings, data_off);
+    map(7, 0x2000, 1, class_data_off);
+    map(8, 0x1000, 1, map_off);
+
+    std::memcpy(d.data(), "dex\n035\0", 8);
+    WriteU32(&d[0x20], static_cast<uint32_t>(d.size()));
+    WriteU32(&d[0x24], 0x70);
+    WriteU32(&d[0x28], 0x12345678);
+    WriteU32(&d[0x34], map_off);
+    WriteU32(&d[0x38], strings);
+    WriteU32(&d[0x3c], string_ids_off);
+    WriteU32(&d[0x40], 3);
+    WriteU32(&d[0x44], type_ids_off);
+    WriteU32(&d[0x48], 1);
+    WriteU32(&d[0x4c], proto_ids_off);
+    WriteU32(&d[0x58], count);
+    WriteU32(&d[0x5c], method_ids_off);
+    WriteU32(&d[0x60], 1);
+    WriteU32(&d[0x64], class_defs_off);
+    WriteU32(&d[0x68], static_cast<uint32_t>(d.size()) - data_off);
+    WriteU32(&d[0x6c], data_off);
+    WriteU32(&d[type_ids_off], 0);
+    WriteU32(&d[type_ids_off + 4], 1);
+    WriteU32(&d[type_ids_off + 8], 2);
+    WriteU32(&d[proto_ids_off], 2);
+    WriteU32(&d[proto_ids_off + 4], 2);
+    WriteU32(&d[class_defs_off], 0);
+    WriteU32(&d[class_defs_off + 4], 1);  // public class
+    WriteU32(&d[class_defs_off + 8], 1);  // Object superclass
+    WriteU32(&d[class_defs_off + 16], 0xffffffff);
+    WriteU32(&d[class_defs_off + 24], class_data_off);
+    Sha1(d.data() + 32, d.size() - 32, &d[12]);
+    WriteU32(&d[8], Adler32(d.data() + 12, d.size() - 12));
+    return d;
+}
+
 // ---- Class loading helpers ----------------------------------------------
 
 jclass FindClassChecked(JNIEnv* env, const char* name) {
@@ -368,9 +463,11 @@ jclass LoadProbeClass(JNIEnv* env, ProbeKind kind) {
     static std::vector<uint8_t> static_dex = BuildProbeDex(ProbeKind::kNativeStatic);
     static std::vector<uint8_t> instance_dex = BuildProbeDex(ProbeKind::kNativeInstance);
     static std::vector<uint8_t> java_dex = BuildProbeDex(ProbeKind::kJavaStatic);
+    static std::vector<uint8_t> backup_dex = BuildBackupPoolDex();
     const std::vector<uint8_t>& dex_storage =
         kind == ProbeKind::kNativeStatic ? static_dex :
-        kind == ProbeKind::kNativeInstance ? instance_dex : java_dex;
+        kind == ProbeKind::kNativeInstance ? instance_dex :
+        kind == ProbeKind::kJavaStatic ? java_dex : backup_dex;
 
     auto dumpException = [&](const char* where) {
         if (env->ExceptionCheck()) {
@@ -514,6 +611,14 @@ jclass Probe::LoadInstanceClass(JNIEnv* env) {
 
 jclass Probe::LoadJavaClass(JNIEnv* env) {
     return env ? LoadProbeClass(env, ProbeKind::kJavaStatic) : nullptr;
+}
+
+jclass Probe::LoadBackupPoolClass(JNIEnv* env) {
+    return env ? LoadProbeClass(env, ProbeKind::kBackupPool) : nullptr;
+}
+
+void Probe::BackupPoolMethodName(unsigned index, char out[6]) {
+    std::snprintf(out, 6, "m%04u", index);
 }
 
 const char* Probe::MethodName() {

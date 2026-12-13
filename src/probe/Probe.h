@@ -24,6 +24,11 @@ public:
     // A Java method with signature ()I and body `return 42`, loaded in its
     // own classloader for non-native hook verification.
     static jclass LoadJavaClass(JNIEnv* env);
+    static constexpr unsigned kBackupPoolSize = 256;
+    // A private class with 256 native method slots. Each slot can hold one
+    // non-native backup and remains visible to ART's GC root visitor.
+    static jclass LoadBackupPoolClass(JNIEnv* env);
+    static void BackupPoolMethodName(unsigned index, char out[6]);
     static const char* MethodName();
 };
 
