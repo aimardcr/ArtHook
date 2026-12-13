@@ -17,7 +17,7 @@ found. See the test results and limitations below.
   JNI signature.
 - Hand back a callable "backup" `jmethodID` that invokes the original
   unmodified method.
-- Install and remove hooks at runtime, thread-safely.
+- Serialize hook installation and removal across threads.
 - Survive ART layout changes across Android releases by **discovering**
   `ArtMethod` field offsets at initialization time rather than hardcoding
   them.
@@ -136,7 +136,8 @@ enum class Status { kOk, kNotInitialized, kLayoutDiscoveryFailed,
                     kMethodNotFound, kTrampolineAllocFailed,
                     kAlreadyHooked, kNotHooked, kInvalidArgument,
                     kOutOfMemory, kNoJniBridge, kDeoptUnavailable,
-                    kInternalError };
+                    kInternalError, kJitSuspendUnavailable,
+                    kSuspendAllUnavailable };
 
 Status Initialize(JNIEnv* env, bool verify = false);  // verify self-tests hooking
 Status Hook(JNIEnv* env, jclass clazz, const char* name, const char* sig,
@@ -221,7 +222,17 @@ hook/unhook loops at runtime.
 ## Threading
 
 `Initialize`, `Hook`, `HookReflected`, and `Unhook` take a single global
-mutex. They are safe to call from any thread.
+mutex. `Hook` and `Unhook` also drain ART's JIT compiler and suspend mutator
+threads while changing the target's method fields. If either ART helper is
+unavailable, the operation returns an error without changing the target.
+
+For a non-native target, a caller compiled while the method appeared native
+may retain a JNI dispatch path after the method is restored to Java. On
+Android 8 and 12 emulators, repeatedly unhooking a method while another
+thread invoked it crashed in ART's generic JNI trampoline. Pausing JIT during
+the transition did not eliminate the failure. `Unhook` is safe only when
+callers compiled during the hook cannot execute again; concurrent `Unhook`
+of an actively called non-native method is unsupported.
 
 Hooked method **invocation** is **lock-free**. The trampoline is a few
 bytes of `ldr+br` (ARM64), `ldr+bx` (ARM), `jmp [rip+0]` (x86_64), or
@@ -231,11 +242,12 @@ called the original method and dispatches normally.
 ## Caveats
 
 - Compatibility is measured per ART build, not guaranteed for every model.
-  The 57-case suite has completed on Android 8.0 and 9 x86, Android 12 ARM32
-  and x86_64, and Android 16 ARM64 and x86_64. Android 8.0/9 had 57 passes;
-  the other builds had 56 passes and 1 interface-default skip. Repeated full
-  runs also exposed intermittent ART JIT-thread crashes during method warmup
-  on the Android 8.0 and 12 emulators. This remains an open concurrency risk.
+  The 58-case suite has completed on Android 8.0 and 9 x86, Android 12 ARM32
+  and x86_64, and Android 16 ARM64 and x86_64. Android 8.0/9 had 58 passes;
+  the other builds had 57 passes and 1 interface-default skip. The JIT commit
+  crash observed in earlier repeated runs did not recur in 30 repeated full
+  runs each on the Android 8.0 and 12 emulators after JIT quiescence was added.
+  Concurrent `Unhook` remains unsafe as described above.
   Unknown OEM builds may return `kNoJniBridge` for non-native hooks.
 - On Android 11+ default ART builds `jmethodID` is `(index << 1) | 1` (the
   `kSwapablePointer` JNI-IDs mode), not a direct `ArtMethod*`. We
@@ -258,7 +270,7 @@ called the original method and dispatches normally.
 
 ## Test app
 
-A comprehensive test suite lives under [`tests/`](tests), 57 tests across
+A comprehensive test suite lives under [`tests/`](tests), 58 tests across
 10 categories (method kinds, modifiers, concurrency, backup, args,
 lifecycle, failure, resources, diagnostics, SSL). Open it as an Android
 Studio project, run on a device/emulator with API 26+, tap **Run all**.

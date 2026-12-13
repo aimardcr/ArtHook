@@ -42,6 +42,7 @@ What each test category checks, and what SKIP reasons mean.
 | `hook_unhook_hook_again` | Hook–unhook–hook cycle three times. Verifies state machine doesn't leak. |
 | `concurrent_invoke_8x10000` | 8 threads × 10 000 invocations of a hooked method = 80 000 fires expected. No missed hooks, no crashes. |
 | `concurrent_install_8_threads` | 8 threads each install + uninstall their own (distinct) hook 50 times. Installation path is mutex-serialized; checking the mutex doesn't deadlock. |
+| `jit_warmup_during_hook_install` | A second thread repeatedly invokes a method during JIT warmup while the hook is installed. The thread exits before unhook, avoiding ART's known stale compiled-caller path. |
 
 ## Backup
 
