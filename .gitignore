@@ -61,3 +61,7 @@ __pycache__/
 *.gcda
 *.profraw
 *.profdata
+
+# Local audit material ------------------------------------------------------
+reports/
+research_notes/
