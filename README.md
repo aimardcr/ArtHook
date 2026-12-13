@@ -258,6 +258,11 @@ insufficient. Stop new calls and wait for all current calls to finish before
 on each emulator and 20 on each phone; this does not establish safety on
 unknown ART builds.
 
+For live result changes, `Hooked::replace()` keeps the native dispatch path
+intact. Its opt-in concurrent pass-through gate passed on emulators at every
+API level from 26 through 36. The forwarding callback must match the target's
+JNI signature and remain loaded while calls can reach it.
+
 Hooked method **invocation** is **lock-free**. The trampoline is a few
 bytes of `ldr+br` (ARM64), `ldr+bx` (ARM), `jmp [rip+0]` (x86_64), or
 `push+ret` (x86), no synchronization, no extra branches. ART thinks it
