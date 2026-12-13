@@ -48,6 +48,13 @@ public class HookSuiteTest {
             "native_passthrough_during_active_caller".equals(only)) {
             ConcurrencyTests.registerActiveUnhookStress(r);
         }
+        if ("backup_during_concurrent_gc".equals(only)) BackupTests.registerGcStress(r);
+        if ("install_during_concurrent_gc".equals(only)) BackupTests.registerInstallGcStress(r);
+        if ("backup_after_unhook_gc".equals(only)) BackupTests.registerPostUnhookGcStress(r);
+        if ("typed_backup_during_gc".equals(only)) BackupTests.registerTypedGcStress(r);
+        if ("interface_default_dispatch_paths".equals(only))
+            ModifierTests.registerDefaultDispatchDiagnostics(r);
+        if ("backup_holder_growth".equals(only)) ResourceTests.registerHolderGrowth(r);
         if (only != null && !only.isEmpty()) {
             selected = new ArrayList<>();
             for (TestRunner.Entry entry : r.entries()) {

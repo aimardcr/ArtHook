@@ -5,6 +5,9 @@ import com.ak4ne.arthooktest.testkit.Assert;
 import com.ak4ne.arthooktest.testkit.NativeBridge;
 import com.ak4ne.arthooktest.testkit.TestRunner;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
 public final class BackupTests {
     public static final String CAT = "Backup";
 
@@ -66,6 +69,149 @@ public final class BackupTests {
                 }
             } finally {
                 NativeBridge.uninstallHook("instance_string_concat");
+            }
+        });
+    }
+
+    public static void registerGcStress(TestRunner r) {
+        r.add(CAT, "backup_during_concurrent_gc", 60_000, () -> {
+            Targets target = new Targets();
+            NativeBridge.installOrSkip("instance_string_concat");
+            AtomicBoolean running = new AtomicBoolean(true);
+            AtomicInteger gcCount = new AtomicInteger();
+            Thread collector = new Thread(() -> {
+                byte[][] pressure = new byte[8][];
+                int index = 0;
+                while (running.get()) {
+                    pressure[index++ & 7] = new byte[256 * 1024];
+                    System.gc();
+                    gcCount.incrementAndGet();
+                }
+            }, "backup-gc");
+            collector.start();
+            try {
+                int i = 0;
+                long deadline = System.nanoTime() + 45_000_000_000L;
+                while ((i < 20_000 || gcCount.get() < 20) && System.nanoTime() < deadline) {
+                    String value = NativeBridge.invokeBackupStringInst(
+                            "instance_string_concat", target, "x");
+                    Assert.expectEq("[x]", value, "backup under GC at " + i);
+                    i++;
+                }
+                Assert.expectTrue(i >= 20_000, "too few backup calls: " + i);
+                Assert.expectTrue(gcCount.get() >= 20, "too few GCs: " + gcCount.get());
+            } finally {
+                running.set(false);
+                collector.join(5000);
+                Assert.expectFalse(collector.isAlive(), "GC thread stuck");
+                NativeBridge.uninstallHook("instance_string_concat");
+            }
+        });
+    }
+
+    public static void registerInstallGcStress(TestRunner r) {
+        r.add(CAT, "install_during_concurrent_gc", 60_000, () -> {
+            Targets target = new Targets();
+            AtomicBoolean running = new AtomicBoolean(true);
+            AtomicInteger gcCount = new AtomicInteger();
+            Thread collector = new Thread(() -> {
+                byte[][] pressure = new byte[8][];
+                int index = 0;
+                while (running.get()) {
+                    pressure[index++ & 7] = new byte[256 * 1024];
+                    System.gc();
+                    gcCount.incrementAndGet();
+                }
+            }, "install-gc");
+            collector.start();
+            try {
+                int i = 0;
+                long deadline = System.nanoTime() + 45_000_000_000L;
+                while ((i < 30 || gcCount.get() < 20) && System.nanoTime() < deadline) {
+                    NativeBridge.installOrSkip("instance_int_arg");
+                    try {
+                        Assert.expectEq(Targets.SENTINEL_INT, target.argInt(i), "hooked at " + i);
+                    } finally {
+                        Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+                    }
+                    Assert.expectEq(i + 1, target.argInt(i), "restored at " + i);
+                    i++;
+                }
+                Assert.expectTrue(i >= 10, "too few transitions: " + i);
+                Assert.expectTrue(gcCount.get() >= 20, "too few GCs: " + gcCount.get());
+            } finally {
+                running.set(false);
+                collector.join(5000);
+                Assert.expectFalse(collector.isAlive(), "GC thread stuck");
+            }
+        });
+    }
+
+    public static void registerPostUnhookGcStress(TestRunner r) {
+        r.add(CAT, "backup_after_unhook_gc", 60_000, () -> {
+            Targets target = new Targets();
+            NativeBridge.installOrSkip("instance_string_concat");
+            Assert.expectEq(0, NativeBridge.uninstallHook("instance_string_concat"));
+            AtomicBoolean running = new AtomicBoolean(true);
+            AtomicInteger gcCount = new AtomicInteger();
+            Thread collector = new Thread(() -> {
+                byte[][] pressure = new byte[8][];
+                int index = 0;
+                while (running.get()) {
+                    pressure[index++ & 7] = new byte[256 * 1024];
+                    System.gc();
+                    gcCount.incrementAndGet();
+                }
+            }, "post-unhook-gc");
+            collector.start();
+            try {
+                int i = 0;
+                long deadline = System.nanoTime() + 45_000_000_000L;
+                while ((i < 10_000 || gcCount.get() < 20) && System.nanoTime() < deadline) {
+                    String value = NativeBridge.invokeBackupStringInst(
+                            "instance_string_concat", target, "x");
+                    Assert.expectEq("[x]", value, "post-unhook backup at " + i);
+                    i++;
+                }
+                Assert.expectTrue(i >= 10_000, "too few backup calls: " + i);
+                Assert.expectTrue(gcCount.get() >= 20, "too few GCs: " + gcCount.get());
+            } finally {
+                running.set(false);
+                collector.join(5000);
+                Assert.expectFalse(collector.isAlive(), "GC thread stuck");
+            }
+        });
+    }
+
+    public static void registerTypedGcStress(TestRunner r) {
+        r.add(CAT, "typed_backup_during_gc", 60_000, () -> {
+            Targets target = new Targets();
+            AtomicBoolean running = new AtomicBoolean(true);
+            AtomicInteger gcCount = new AtomicInteger();
+            Thread collector = new Thread(() -> {
+                byte[][] pressure = new byte[8][];
+                int index = 0;
+                while (running.get()) {
+                    pressure[index++ & 7] = new byte[256 * 1024];
+                    System.gc();
+                    gcCount.incrementAndGet();
+                }
+            }, "typed-backup-gc");
+            collector.start();
+            try {
+                int i = 0;
+                long deadline = System.nanoTime() + 45_000_000_000L;
+                while ((i < 30 || gcCount.get() < 20) && System.nanoTime() < deadline) {
+                    Assert.expectEq(i + 1, NativeBridge.typedBackupRoundTrip(target, i),
+                            "typed backup at " + i);
+                    i++;
+                }
+                Assert.expectTrue(i >= 10, "too few typed calls: " + i);
+                Assert.expectTrue(gcCount.get() >= 20, "too few GCs: " + gcCount.get());
+            } finally {
+                running.set(false);
+                collector.join(5000);
+                Assert.expectFalse(collector.isAlive(), "GC thread stuck");
             }
         });
     }

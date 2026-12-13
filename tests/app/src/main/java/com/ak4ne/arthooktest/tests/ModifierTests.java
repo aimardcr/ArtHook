@@ -105,4 +105,33 @@ public final class ModifierTests {
             Assert.expectEq("Child",  c.describe(), "post child");
         });
     }
+
+    public static void registerDefaultDispatchDiagnostics(TestRunner r) {
+        r.add(CAT, "interface_default_dispatch_paths", () -> {
+            Targets.UsesDefault target = new Targets.UsesDefault();
+            NativeBridge.installOrSkip("interface_default");
+            try {
+                String direct;
+                try {
+                    direct = target.defaultGreet();
+                } catch (Throwable error) {
+                    direct = error.getClass().getSimpleName();
+                }
+                String reflected;
+                try {
+                    reflected = (String) Targets.UsesDefault.class
+                            .getMethod("defaultGreet").invoke(target);
+                } catch (Throwable error) {
+                    reflected = error.getClass().getSimpleName();
+                }
+                String nativePaths = NativeBridge.defaultDispatchPaths(target);
+                android.util.Log.i("arthook-test", "default-dispatch direct=" + direct
+                        + " reflected=" + reflected + " declared="
+                        + java.util.Arrays.toString(Targets.UsesDefault.class.getDeclaredMethods())
+                        + " " + nativePaths);
+            } finally {
+                NativeBridge.uninstallHook("interface_default");
+            }
+        });
+    }
 }

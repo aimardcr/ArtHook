@@ -9,6 +9,7 @@
 #include <jni.h>
 
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include <arthook/ArtHook.h>
+#include <arthook/Hooked.h>
 
 #define TAG "arthook-test"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -889,14 +891,24 @@ JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_invoke
     std::string key(c_key);
     auto& s = State(key.c_str());
     env->ReleaseStringUTFChars(jkey, c_key);
-    if (!s.backup_jm || !s.declaring_class) return env->NewStringUTF("NO_BACKUP");
+    if (!s.backup_jm) return env->NewStringUTF("NO_BACKUP");
     const Spec* sp = FindSpec(key);
-    if (!sp || arthook::RefreshBackup(env, s.declaring_class, sp->name, sp->sig, s.backup_jm)
-                   != arthook::Status::kOk) return env->NewStringUTF("NO_BACKUP");
+    if (!sp) return env->NewStringUTF("NO_BACKUP");
+    jclass clazz = s.declaring_class ? s.declaring_class : env->FindClass(sp->clazz);
+    if (!clazz) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return env->NewStringUTF("NO_BACKUP");
+    }
+    if (s.installed && arthook::RefreshBackup(env, clazz, sp->name, sp->sig, s.backup_jm)
+                           != arthook::Status::kOk) {
+        if (!s.declaring_class) env->DeleteLocalRef(clazz);
+        return env->NewStringUTF("NO_BACKUP");
+    }
     // Non-virtual dispatch, required, because the backup ArtMethod shares
     // method_index_ with the target. Virtual dispatch through `thiz`'s
     // vtable would resolve to the target (hooked) ArtMethod instead.
-    jstring r = (jstring)env->CallNonvirtualObjectMethod(thiz, s.declaring_class, s.backup_jm, arg);
+    jstring r = (jstring)env->CallNonvirtualObjectMethod(thiz, clazz, s.backup_jm, arg);
+    if (!s.declaring_class) env->DeleteLocalRef(clazz);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         return env->NewStringUTF("EXC");
@@ -946,6 +958,63 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_initializ
 JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_verifyAgain(JNIEnv* env,
                                                                                    jclass) {
     return static_cast<jint>(arthook::Initialize(env, true));
+}
+
+JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_typedBackupRoundTrip(
+    JNIEnv* env, jclass, jobject target, jint arg) {
+    jclass clazz = env->FindClass("com/ak4ne/arthooktest/Targets");
+    if (!clazz) return -1;
+    arthook::Hooked hook;
+    arthook::Status status = hook.install(
+        env, clazz, "argInt", "(I)I", reinterpret_cast<void*>(&Hook_instance_int_arg));
+    env->DeleteLocalRef(clazz);
+    if (status != arthook::Status::kOk) return -2 - static_cast<jint>(status);
+    jint value = hook.invoke<jint>(env, target, arg);
+    status = hook.release(env);
+    if (status != arthook::Status::kOk) return -100 - static_cast<jint>(status);
+    return value;
+}
+
+JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_defaultDispatchPaths(
+    JNIEnv* env, jclass, jobject target) {
+    jclass impl = env->FindClass("com/ak4ne/arthooktest/Targets$UsesDefault");
+    jclass iface = env->FindClass("com/ak4ne/arthooktest/Targets$DefaultGreeter");
+    if (!impl || !iface) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return env->NewStringUTF("class lookup failed");
+    }
+    jmethodID from_impl = env->GetMethodID(impl, "defaultGreet", "()Ljava/lang/String;");
+    jmethodID from_iface = env->GetMethodID(iface, "defaultGreet", "()Ljava/lang/String;");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    jclass string_class = env->FindClass("java/lang/String");
+    auto invoke = [&](bool nonvirtual) -> std::string {
+        jobject result = nonvirtual
+            ? env->CallNonvirtualObjectMethod(target, impl, from_impl)
+            : env->CallObjectMethod(target, from_impl);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return "EXCEPTION";
+        }
+        if (!result) return "NULL";
+        if (!string_class || !env->IsInstanceOf(result, string_class)) {
+            env->DeleteLocalRef(result);
+            return "NON_STRING";
+        }
+        const char* utf = env->GetStringUTFChars(static_cast<jstring>(result), nullptr);
+        std::string value = utf ? utf : "UTF_ERROR";
+        if (utf) env->ReleaseStringUTFChars(static_cast<jstring>(result), utf);
+        env->DeleteLocalRef(result);
+        return value;
+    };
+    std::string result = "same_id=" + std::to_string(from_impl == from_iface) +
+        " impl_id=" + std::to_string(reinterpret_cast<uintptr_t>(from_impl)) +
+        " iface_id=" + std::to_string(reinterpret_cast<uintptr_t>(from_iface)) +
+        " nonvirtual=" + (from_impl ? invoke(true) : "NO_METHOD") +
+        " virtual=" + (from_impl ? invoke(false) : "NO_METHOD");
+    env->DeleteLocalRef(impl);
+    env->DeleteLocalRef(iface);
+    if (string_class) env->DeleteLocalRef(string_class);
+    return env->NewStringUTF(result.c_str());
 }
 
 }  // extern "C"

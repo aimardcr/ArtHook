@@ -33,6 +33,11 @@ What each test category checks, and what SKIP reasons mean.
 | `interface_default_method` | Java 8 interface `default` method. SKIPs when ART bypasses the patched method. Directly patching the interface's ArtMethod also did not intercept the call on the tested Android 12/16 builds. |
 | `parent_child_polymorphism` | Hook the child's vtable slot, call on parent, parent should be unaffected. Verifies we hook the right ArtMethod, not the shared one. |
 
+`interface_default_dispatch_paths` is an opt-in diagnostic. It logs direct
+Java, reflection, JNI virtual, and JNI nonvirtual results while a default
+method is hooked. It helps identify whether ART dispatches through a copied
+vtable method on a given device.
+
 ## Concurrency
 
 | Test | What it verifies |
@@ -64,6 +69,15 @@ valid during active calls and that the final forwarder returns the original.
 | `backup_call_from_hook_wrap` | Hook function calls backup inline (wrap pattern). |
 | `backup_call_from_different_thread` | Backup invoked from a thread other than the one that installed the hook. |
 | `backup_loop_1000x` | 1 000 sequential backup invocations, no drift, no leak. |
+
+Opt-in GC gates (`-e only <name>`):
+
+| Test | What it verifies |
+|---|---|
+| `backup_during_concurrent_gc` | At least 20 000 backup calls while a second thread requests at least 20 GCs. |
+| `install_during_concurrent_gc` | Attempts 30 install/unhook transitions, requires at least 10 within 45 seconds while a second thread requests at least 20 GCs. |
+| `backup_after_unhook_gc` | At least 10 000 backup calls after unhook while a second thread requests at least 20 GCs. |
+| `typed_backup_during_gc` | Attempts 30 `Hooked::invoke()` install/call/unhook cycles, requires at least 10 within 45 seconds while a second thread requests at least 20 GCs. |
 
 ## Args
 
@@ -106,6 +120,10 @@ object/null/large-string/array shapes.
 | `fd_count_stable_after_install_unhook_loop` | 25 install/unhook cycles don't leak file descriptors (delta ≤ 4 for class-loader transients). |
 | `trampoline_pages_free_after_unhook` | Install/unhook handle-balance counter returns to baseline. The RX trampoline page itself is intentionally leaked on unhook (a thread may still be executing it on the lock-free path), so this tracks bookkeeping balance, not munmap. |
 | `rss_growth_bounded_after_loop` | 10 outer × 1 000 inner invocations. RSS growth < 8 MB (allowing JIT cache, class loading). A real leak shows tens of MB. |
+
+`backup_holder_growth` is an opt-in resource gate. It warms the process with
+400 install/unhook cycles, then requires RSS growth below 4 MB over another
+400 cycles. It detects class-loader growth from allocating one holder per backup.
 
 ## Diagnostics
 

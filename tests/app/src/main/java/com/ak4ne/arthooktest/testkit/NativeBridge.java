@@ -30,6 +30,8 @@ public final class NativeBridge {
     // Backup invocation (works for both native and non-native targets).
     public static native String invokeBackupStringInst(String testKey, Object thiz, String arg);
     public static native int    invokeBackupIntInst(String testKey, Object thiz, int arg);
+    public static native int    typedBackupRoundTrip(Object thiz, int arg);
+    public static native String defaultDispatchPaths(Object thiz);
 
     // Diagnostics.
     public static native String layoutInfo();

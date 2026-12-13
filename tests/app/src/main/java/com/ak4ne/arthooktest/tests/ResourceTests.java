@@ -49,4 +49,27 @@ public final class ResourceTests {
                               + " after " + rssAfter + ")");
         });
     }
+
+    public static void registerHolderGrowth(TestRunner r) {
+        r.add(CAT, "backup_holder_growth", 120_000, () -> {
+            System.gc();
+            // First batch absorbs class loading, JIT, and process warm-up.
+            for (int i = 0; i < 400; i++) {
+                NativeBridge.installOrSkip("instance_int_arg");
+                Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+            }
+            System.gc();
+            long before = NativeBridge.processRssKb();
+            for (int i = 0; i < 400; i++) {
+                NativeBridge.installOrSkip("instance_int_arg");
+                Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+            }
+            System.gc();
+            long after = NativeBridge.processRssKb();
+            android.util.Log.i("arthook-test", "holder-growth before=" + before
+                    + " after=" + after + " delta=" + (after - before));
+            Assert.expectTrue(after - before < 4 * 1024,
+                    "backup holder RSS grew by " + (after - before) + " KB");
+        });
+    }
 }
