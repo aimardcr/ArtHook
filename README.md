@@ -1,4 +1,4 @@
-# arthook
+# ArtHook
 
 A self-contained C++17 static library for hooking Java methods at the ART
 (Android Runtime) level. Manipulates `ArtMethod` structures directly via
@@ -6,12 +6,14 @@ runtime-derived offsets, **no Frida, no Xposed, no LSPlant, no YAHFA, no
 Pine, no SandHook**. Standard system libraries only (`libc`, `libdl`,
 `liblog`, and ART symbols resolved at runtime).
 
-Compatible with **Android 8.0 (API 26) through the latest Android version**
-without per-version hardcoded offset tables.
+Designed for Android 8.0 (API 26) and newer without per-version ArtMethod
+offset tables. ART internals vary by device build; non-native hooks require a
+JNI bridge address and can return `kNoJniBridge` when it cannot be
+found. See the test results and limitations below.
 
 ## What it does
 
-- Replace any Java method's implementation with a C function of matching
+- Replace a supported Java method's implementation with a C function of matching
   JNI signature.
 - Hand back a callable "backup" `jmethodID` that invokes the original
   unmodified method.
@@ -23,7 +25,7 @@ without per-version hardcoded offset tables.
 ## What it does NOT do
 
 - Inject the `.so` into another process. You're expected to have already
-  done that (zygisk, ptrace, or whatever else); arthook just provides the
+  done that (zygisk, ptrace, or whatever else); ArtHook just provides the
   hooking primitive once you're inside.
 - Restore methods that have been **inlined** into hot AOT-compiled callers.
   Those callers are not deoptimized, they keep running the inlined copy.
@@ -141,6 +143,8 @@ Status Hook(JNIEnv* env, jclass clazz, const char* name, const char* sig,
             void* replacement, void** backup_out);
 Status HookReflected(JNIEnv* env, jobject reflected_method,
                      void* replacement, void** backup_out);
+Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
+                     const char* sig, jmethodID backup);
 Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* sig);
 
 // Force a non-native method to the interpreter (deopt a CALLER to defeat
@@ -166,13 +170,14 @@ We never hardcode `ArtMethod` offsets per Android version. Instead, at
 
 | What                                        | How                                                                                                                                                                                  |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sizeof(ArtMethod)`                         | Collect 6 `jmethodID`s from `java.lang.Object`, sort, take pairwise diffs, methods of the same class are stored contiguously, so the smallest sane diff is exactly `sizeof(ArtMethod)`. |
+| `sizeof(ArtMethod)`                         | Resolve 6 `java.lang.Object` methods to their underlying `ArtMethod` pointers (JNI IDs may be indices), sort, and take the smallest plausible spacing. |
 | `access_flags_` offset                      | The low 16 bits hold standard JVM dex flags. For 4 `public` instance methods of `Object`, those bits can only contain `{kAccPublic, kAccFinal, kAccNative}`. Scan for the unique 32-bit word where every probe satisfies that invariant. |
 | `entry_point_from_jni_` & `_quick_compiled_code_` offsets | Structural: the trailing `PtrSizedFields` is `(data_, entry_point_from_quick_compiled_code_)` on every Android with ART since 6.0, so both offsets fall out of `sizeof(ArtMethod)`. |
-| `jni_bridge_quick_entry` (= `art_quick_generic_jni_trampoline`) | Required only for hooking *non-native* methods. Three tiers, first match wins: (1) resolve directly from libart's `.dynsym` (rarely exported); (2) sample the quick entry of an `Object` native that isn't AOT'd into boot.oat; (3) build a probe dex at runtime, load it via `InMemoryDexClassLoader`, read the (unresolved) native's quick entry, `art_quick_resolution_trampoline` on Android 11+, and apply the known `+0x140` offset to reach the generic bridge. |
+| `jni_bridge_quick_entry` (= `art_quick_generic_jni_trampoline`) | Required for *non-native* hooks. Sample a fresh instance-native method's quick entry, or resolve the libart symbol or a native `Object` method's quick entry. If no usable bridge is found, non-native hooks return `kNoJniBridge`. |
 
-If any of these checks fails or returns an ambiguous result, `Initialize()`
+If the layout checks fail or return an ambiguous result, `Initialize()`
 returns `kLayoutDiscoveryFailed` and the library refuses to install hooks.
+Bridge discovery can fail separately while native hooks remain available.
 
 The implementation lives in [`src/art/Layout.cpp`](src/art/Layout.cpp) and
 is the most safety-critical part of the codebase.
@@ -196,8 +201,9 @@ A hook installation does the following:
 2. Snapshot the current access flags + both entry points (used to undo).
 3. Allocate a backup ArtMethod and `memcpy` the original into it. Return
    that to the caller as a callable `jmethodID`.
-4. Rewrite the access flags: set `kAccPrivate | kAccNative |
-   kAccCompileDontBother`, clear the cluster of dispatch-shortcut bits
+4. Rewrite the access flags: set `kAccNative |
+   kAccCompileDontBother` while preserving the method's visibility and
+   synchronization flags; clear the cluster of dispatch-shortcut bits
    listed in `src/art/AccessFlags.h` (`kAccFastNative`, `kAccCriticalNative`,
    `kAccPreCompiled`, `kAccIntrinsified`, etc.). This forces ART onto the
    generic JNI dispatch path that consults the entry-point fields.
@@ -224,29 +230,41 @@ called the original method and dispatches normally.
 
 ## Caveats
 
+- Compatibility is measured per ART build, not guaranteed for every model.
+  The 57-case suite has completed on Android 8.0 and 9 x86, Android 12 ARM32
+  and x86_64, and Android 16 ARM64 and x86_64. Android 8.0/9 had 57 passes;
+  the other builds had 56 passes and 1 interface-default skip. Repeated full
+  runs also exposed intermittent ART JIT-thread crashes during method warmup
+  on the Android 8.0 and 12 emulators. This remains an open concurrency risk.
+  Unknown OEM builds may return `kNoJniBridge` for non-native hooks.
 - On Android 11+ default ART builds `jmethodID` is `(index << 1) | 1` (the
   `kSwapablePointer` JNI-IDs mode), not a direct `ArtMethod*`. We
   transparently round-trip through `env->ToReflectedMethod` and read the
   raw pointer out of the `Executable.artMethod` long field, see
   `src/art/ArtMethod.cpp`.
-- AOT-inlined and already-compiled call sites bypass the hook: there is no
-  deoptimization. `kAccCompileDontBother` only prevents *future* compilation
- , it does not evict code ART already compiled or inlined, and boot-image
-  AOT inlines never fall out. Hook a method before it goes hot. Redirecting
-  already-compiled callers would need a deopt path; this library deliberately
-  stays out of that complexity.
-- Interface `default` methods are not currently hookable on Android 13+:
-  ART dispatches past the per-class *copied* `ArtMethod` we patch, going
-  directly to the interface's original. Would require hooking the
-  interface's `ArtMethod` itself (different code path; not exposed).
+- AOT-inlined and already-compiled call sites may bypass the hook.
+  `kAccCompileDontBother` only prevents *future* compilation; it does not
+  evict code ART already compiled or inlined, and boot-image
+  AOT inlines never fall out. Hook a method before it goes hot. `Deoptimize`
+  is an opt-in, best-effort way to force a caller through the interpreter where
+  ART exposes the needed entry point.
+- Interface `default` methods are not reliably intercepted. The suite skips
+  this case on the tested Android 12/16 builds because calls bypassed both a
+  patched copied method and a directly patched interface method.
+- Raw non-native backup IDs refer to off-heap method copies. Call
+  `RefreshBackup()` before each raw JNI invocation while the hook is installed,
+  or use `Hooked::invoke()`. ART does not track these copies through moving GC
+  after unhook.
 
 ## Test app
 
-A comprehensive test suite lives under [`tests/`](tests), 56 tests across
+A comprehensive test suite lives under [`tests/`](tests), 57 tests across
 10 categories (method kinds, modifiers, concurrency, backup, args,
 lifecycle, failure, resources, diagnostics, SSL). Open it as an Android
 Studio project, run on a device/emulator with API 26+, tap **Run all**.
 See [`tests/TESTING.md`](tests/TESTING.md) for what each category covers.
+The suite requires its core non-native hook test to run; a missing JNI bridge
+is reported as a compatibility failure, not a green run.
 
 ## Examples
 

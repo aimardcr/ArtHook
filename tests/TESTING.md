@@ -26,11 +26,11 @@ What each test category checks, and what SKIP reasons mean.
 
 | Test | What it verifies |
 |---|---|
-| `synchronized_method` | Hook intercepts; the monitor enter/exit around the call still happens (the original retains synchronization on restore). |
+| `synchronized_method` | Hook intercepts and `Thread.holdsLock(receiver)` is true inside the replacement; original behavior returns after unhook. |
 | `final_method` | Final on the method itself (not the class). |
 | `abstract_method_graceful` | Abstract method has no real implementation. Either arthook refuses the install (any non-zero status) or the install is a no-op (abstract slot isn't directly invoked through any concrete subclass's vtable). **PASS = no crash, regardless of which path.** |
 | `native_registered_via_register_natives` | Native method explicitly bound by `RegisterNatives`. Hook replaces the JNI binding; backup is the original C function pointer. |
-| `interface_default_method` | Java 8 interface `default` method. **SKIPs on Android 13+**: ART dispatches past the per-class *copied* ArtMethod we patch and goes straight to the interface's original. Hooking the interface's ArtMethod itself would catch it, different code path, not currently exposed. |
+| `interface_default_method` | Java 8 interface `default` method. SKIPs when ART bypasses the patched method. Directly patching the interface's ArtMethod also did not intercept the call on the tested Android 12/16 builds. |
 | `parent_child_polymorphism` | Hook the child's vtable slot, call on parent, parent should be unaffected. Verifies we hook the right ArtMethod, not the shared one. |
 
 ## Concurrency
@@ -82,7 +82,7 @@ object/null/large-string/array shapes.
 | `wrong_signature` | Class+name exist but signature doesn't match, same error code. |
 | `null_replacement` | Passing `nullptr` as the replacement → `kInvalidArgument`. |
 | `initialize_twice_is_ok` | Second `arthook::Initialize(env)` returns `kOk` (idempotent). |
-| `hook_before_initialize` | Always SKIPs: we can't un-initialize arthook within the same process. The contract is exercised at startup (first `Hook()` call would return `kNotInitialized` if `Initialize` hadn't run). |
+| `hook_before_initialize` | JNI_OnLoad records a Hook call before Initialize; the suite checks it returns `kNotInitialized`. |
 | `hook_abstract_method` | Same as the Modifier-category variant. Mustn't crash. |
 
 ## Resources
@@ -114,6 +114,9 @@ executed because:
 
 SKIPs print their reason on the same line as the result and are
 counted separately from FAILs in the summary.
+
+`static_int_add` is a required compatibility check and reports FAIL if the
+JNI bridge is missing. Other affected tests SKIP so the report remains useful.
 
 ## Adding a new test
 
