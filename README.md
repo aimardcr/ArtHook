@@ -288,7 +288,9 @@ called the original method and dispatches normally.
   64/68 and fail four cases involving compiled callers. API 28 x86 passes
   67/68 and fails one caller warmup case. These misses are reported as FAIL,
   including when ART inlined the target after installation. A fresh bytecode
-  probe cannot rule out compiled or inlined callers.
+  probe cannot rule out compiled or inlined callers. In the release test app,
+  reflection reaches the installed hook while a warmed direct caller returns
+  the original value on API 26, 27, and 28 emulators.
   Concurrent `Unhook` still requires caller quiescence when the quick-proxy
   probe fails. Unknown OEM builds may return `kNoJniBridge` for non-native
   hooks.

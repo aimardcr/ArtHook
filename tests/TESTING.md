@@ -80,6 +80,10 @@ The API 26 and 27 release emulators each pass 64/68 and fail
 JIT cases. Oreo's JIT can inline the target despite its non-compilable flag.
 The API 28 release emulator passes 67/68 and fails `hook_after_jit_warmup`.
 A known compatibility gap is still a failed interception.
+In the full release suite on API 26, 27, and 28, reflection reaches the
+installed hook while the warmed direct caller returns the original. Running
+`hook_after_jit_warmup` alone passes on those emulators, so the full-suite
+context is required to reproduce this particular miss.
 
 The opt-in `unhook_during_active_caller` stress case is excluded from normal
 runs. It passed on both physical phones and selected emulators when ART's
@@ -128,7 +132,7 @@ object/null/large-string/array shapes.
 | Test | What it verifies |
 |---|---|
 | `hook_uncalled_method` | Target hasn't been invoked yet this session; hook fires on the first call. |
-| `hook_after_jit_warmup` | Caller is warmed (50 000 iterations) to encourage JIT compilation, then hook is installed. Fails if a call misses the hook, including when ART retained an inlined original. |
+| `hook_after_jit_warmup` | Caller is warmed (50 000 iterations) to encourage JIT compilation, then hook is installed. Compares direct and reflective calls to the same hooked app method, and fails if either misses. A reflective hit alongside a direct miss points to an optimized caller bypassing method dispatch. |
 | `warmup_caller_after_hook` | Hook is installed first, then 50 000 warm-up iterations run. Fails if the hook stops firing through tier transitions. |
 
 ## Failure

@@ -33,9 +33,13 @@ public final class LifecycleTests {
             Assert.expectTrue(acc != Integer.MIN_VALUE, "guard");
             NativeBridge.installOrSkip("instance_int_arg");
             try {
-                int v = t.argInt(7);
-                Assert.expectEq(Targets.SENTINEL_INT, v,
-                                "hook missed after JIT warmup; caller may retain inlined original");
+                int direct = t.argInt(7);
+                int reflected = (Integer) Targets.class.getMethod("argInt", int.class).invoke(t, 7);
+                Assert.expectEq(Targets.SENTINEL_INT, reflected,
+                                "reflective dispatch after JIT warmup");
+                Assert.expectEq(Targets.SENTINEL_INT, direct,
+                                "direct dispatch after JIT warmup (reflection returned "
+                                + reflected + ")");
             } finally {
                 NativeBridge.uninstallHook("instance_int_arg");
             }
