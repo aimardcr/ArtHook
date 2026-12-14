@@ -20,6 +20,8 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "util/Log.h"
 
@@ -45,19 +47,26 @@ namespace {
 
 struct LibartInfo {
     uintptr_t base = 0;
-    uintptr_t map_lo = 0;  // loaded PT_LOAD span, bounds for all reads
-    uintptr_t map_hi = 0;
+    std::vector<std::pair<uintptr_t, uintptr_t>> load_ranges;
     std::string path;
     const Elf_Sym* dynsym = nullptr;
     const char* dynstr = nullptr;
     size_t dynsym_count = 0;
-    size_t dynstr_size = 0;  // DT_STRSZ, 0 if absent
+    size_t dynstr_size = 0;
 };
 
 LibartInfo g_info;
 
-inline bool InRange(uintptr_t p, uintptr_t lo, uintptr_t hi) {
-    return p >= lo && p < hi;
+size_t BytesRemaining(const LibartInfo& info, uintptr_t p) {
+    size_t remaining = 0;
+    for (const auto& range : info.load_ranges)
+        if (p >= range.first && p < range.second)
+            remaining = std::max(remaining, static_cast<size_t>(range.second - p));
+    return remaining;
+}
+
+bool HasBytes(const LibartInfo& info, uintptr_t p, size_t size) {
+    return size <= BytesRemaining(info, p);
 }
 
 inline bool NameMatches(const char* s, const char* q, bool prefix) {
@@ -82,98 +91,122 @@ bool SafeStr(const char* strtab, size_t st_name, size_t strmax, const char** out
 
 int IteratePhdrCb(struct dl_phdr_info* info, size_t, void* data) {
     const char* name = info->dlpi_name ? info->dlpi_name : "";
-    if (!std::strstr(name, "libart.so")) return 0;
+    const char* basename = std::strrchr(name, '/');
+    basename = basename ? basename + 1 : name;
+    if (std::strcmp(basename, "libart.so") != 0) return 0;
 
     auto* out = static_cast<LibartInfo*>(data);
     out->base = info->dlpi_addr;
     out->path = name;
 
-    // PT_LOAD span and PT_DYNAMIC in one pass.
+    // Record each PT_LOAD separately: gaps between segments need not be mapped.
     const Elf_Dyn* dyn = nullptr;
-    uintptr_t lo = static_cast<uintptr_t>(-1), hi = 0;
+    size_t dyn_size = 0;
     for (int i = 0; i < info->dlpi_phnum; ++i) {
         const ElfW(Phdr)& ph = info->dlpi_phdr[i];
+        if (ph.p_vaddr > UINTPTR_MAX - info->dlpi_addr) continue;
+        uintptr_t seg = info->dlpi_addr + ph.p_vaddr;
         if (ph.p_type == PT_DYNAMIC) {
-            dyn = reinterpret_cast<const Elf_Dyn*>(info->dlpi_addr + ph.p_vaddr);
+            dyn = reinterpret_cast<const Elf_Dyn*>(seg);
+            dyn_size = ph.p_memsz;
         } else if (ph.p_type == PT_LOAD) {
-            uintptr_t seg = info->dlpi_addr + ph.p_vaddr;
-            if (seg < lo) lo = seg;
-            if (seg + ph.p_memsz > hi) hi = seg + ph.p_memsz;
+            if (ph.p_memsz <= UINTPTR_MAX - seg && ph.p_memsz)
+                out->load_ranges.emplace_back(seg, seg + ph.p_memsz);
         }
-    }
-    if (lo < hi) {
-        out->map_lo = lo;
-        out->map_hi = hi;
     }
     if (!dyn) return 1;
 
     const Elf_Sym* dynsym = nullptr;
     const char* dynstr = nullptr;
     size_t syment = 0, strsz = 0;
+    bool has_strsz = false;
     const uint32_t* gnu_hash = nullptr;
     const uint32_t* sysv_hash = nullptr;
 
-    for (const Elf_Dyn* d = dyn; d->d_tag != DT_NULL; ++d) {
+    const size_t dyn_count = std::min(dyn_size, BytesRemaining(*out,
+            reinterpret_cast<uintptr_t>(dyn))) / sizeof(Elf_Dyn);
+    bool terminated = false;
+    for (size_t i = 0; i < dyn_count; ++i) {
+        const Elf_Dyn* d = dyn + i;
+        if (d->d_tag == DT_NULL) {
+            terminated = true;
+            break;
+        }
+        if (d->d_un.d_ptr > UINTPTR_MAX - info->dlpi_addr) continue;
+        uintptr_t address = info->dlpi_addr + d->d_un.d_ptr;
         switch (d->d_tag) {
             case DT_SYMTAB:
-                dynsym = reinterpret_cast<const Elf_Sym*>(info->dlpi_addr + d->d_un.d_ptr);
+                dynsym = reinterpret_cast<const Elf_Sym*>(address);
                 break;
             case DT_STRTAB:
-                dynstr = reinterpret_cast<const char*>(info->dlpi_addr + d->d_un.d_ptr);
+                dynstr = reinterpret_cast<const char*>(address);
                 break;
             case DT_SYMENT:
                 syment = d->d_un.d_val;
                 break;
             case DT_STRSZ:
                 strsz = d->d_un.d_val;
+                has_strsz = true;
                 break;
             case DT_GNU_HASH:
-                gnu_hash = reinterpret_cast<const uint32_t*>(info->dlpi_addr + d->d_un.d_ptr);
+                gnu_hash = reinterpret_cast<const uint32_t*>(address);
                 break;
             case DT_HASH:
-                sysv_hash = reinterpret_cast<const uint32_t*>(info->dlpi_addr + d->d_un.d_ptr);
+                sysv_hash = reinterpret_cast<const uint32_t*>(address);
                 break;
             default:
                 break;
         }
     }
 
-    if (!dynsym || !dynstr || syment != sizeof(Elf_Sym)) return 1;
+    if (!terminated || syment != sizeof(Elf_Sym) ||
+        !HasBytes(*out, reinterpret_cast<uintptr_t>(dynsym), sizeof(Elf_Sym)) ||
+        !HasBytes(*out, reinterpret_cast<uintptr_t>(dynstr), 1)) return 1;
     out->dynsym = dynsym;
     out->dynstr = dynstr;
-    out->dynstr_size = strsz;
+    const size_t str_avail = BytesRemaining(*out, reinterpret_cast<uintptr_t>(dynstr));
+    out->dynstr_size = has_strsz ? std::min(strsz, str_avail) : str_avail;
 
-    const uintptr_t mlo = out->map_lo, mhi = out->map_hi;
-    const size_t max_syms =
-        (mhi > reinterpret_cast<uintptr_t>(dynsym)) ? (mhi - reinterpret_cast<uintptr_t>(dynsym)) / sizeof(Elf_Sym) : 0;
+    const size_t max_syms = BytesRemaining(*out,
+            reinterpret_cast<uintptr_t>(dynsym)) / sizeof(Elf_Sym);
     auto gap_estimate = [&]() -> size_t {
-        uintptr_t span = reinterpret_cast<uintptr_t>(dynstr) - reinterpret_cast<uintptr_t>(dynsym);
-        return std::min<size_t>(span / sizeof(Elf_Sym), 200000);
+        uintptr_t str = reinterpret_cast<uintptr_t>(dynstr);
+        uintptr_t sym = reinterpret_cast<uintptr_t>(dynsym);
+        if (str <= sym) return 0;
+        return std::min({static_cast<size_t>((str - sym) / sizeof(Elf_Sym)),
+                         max_syms, size_t{200000}});
     };
 
     // SysV hash gives nchain; GNU hash needs a bounded walk; else estimate from strtab gap.
-    if (sysv_hash) {
-        out->dynsym_count = std::min<size_t>(sysv_hash[1], max_syms ? max_syms : sysv_hash[1]);
-    } else if (gnu_hash && mlo < mhi) {
+    if (sysv_hash && HasBytes(*out, reinterpret_cast<uintptr_t>(sysv_hash), 8)) {
+        out->dynsym_count = std::min<size_t>(sysv_hash[1], max_syms);
+    } else if (gnu_hash && HasBytes(*out, reinterpret_cast<uintptr_t>(gnu_hash), 16)) {
         uint32_t nbuckets = gnu_hash[0];
         uint32_t symoffset = gnu_hash[1];
         uint32_t bloom_size = gnu_hash[2];
-        const uint32_t* buckets = gnu_hash + 4 + bloom_size * (sizeof(size_t) / 4);
-        const uint32_t* chain = buckets + nbuckets;
         size_t count = 0;
-        if (nbuckets < (1u << 20) && InRange(reinterpret_cast<uintptr_t>(buckets), mlo, mhi) &&
-            InRange(reinterpret_cast<uintptr_t>(chain), mlo, mhi)) {
-            uint32_t last = symoffset;
+        const size_t hash_avail = BytesRemaining(*out,
+                reinterpret_cast<uintptr_t>(gnu_hash));
+        const uint64_t bucket_offset = 16ull +
+                static_cast<uint64_t>(bloom_size) * sizeof(size_t);
+        const uint64_t chain_offset = bucket_offset +
+                static_cast<uint64_t>(nbuckets) * sizeof(uint32_t);
+        if (nbuckets < (1u << 20) && chain_offset <= hash_avail) {
+            const auto* buckets = reinterpret_cast<const uint32_t*>(
+                    reinterpret_cast<const uint8_t*>(gnu_hash) + bucket_offset);
+            const auto* chain = reinterpret_cast<const uint32_t*>(
+                    reinterpret_cast<const uint8_t*>(gnu_hash) + chain_offset);
+            const size_t chain_count = (hash_avail - chain_offset) / sizeof(uint32_t);
+            size_t last = symoffset;
             for (uint32_t i = 0; i < nbuckets; ++i)
                 if (buckets[i] > last) last = buckets[i];
-            if (last >= symoffset) {
-                while (static_cast<size_t>(last - symoffset) < max_syms &&
-                       InRange(reinterpret_cast<uintptr_t>(&chain[last - symoffset]), mlo, mhi) &&
+            if (last >= symoffset && last - symoffset < chain_count) {
+                while (last < max_syms && last - symoffset < chain_count &&
                        !(chain[last - symoffset] & 1))
                     ++last;
-                ++last;
+                if (last < max_syms && last - symoffset < chain_count) ++last;
+                count = std::min(last, max_syms);
             }
-            count = std::min<size_t>(last, max_syms);
         }
         out->dynsym_count = count ? count : gap_estimate();
     } else {
@@ -194,8 +227,6 @@ bool EnsureInit() {
 void* LookupInDynsym(const char* name, bool prefix) {
     if (!g_info.dynsym || !g_info.dynstr) return nullptr;
     size_t strmax = g_info.dynstr_size;
-    if (strmax == 0 && g_info.map_hi > reinterpret_cast<uintptr_t>(g_info.dynstr))
-        strmax = g_info.map_hi - reinterpret_cast<uintptr_t>(g_info.dynstr);
     for (size_t i = 0; i < g_info.dynsym_count; ++i) {
         const Elf_Sym& s = g_info.dynsym[i];
         if (s.st_name == 0 || s.st_value == 0) continue;
@@ -249,6 +280,10 @@ void* LookupInFileSymtab(const char* name, bool prefix) {
         return nullptr;
     }
     const uint64_t size = static_cast<uint64_t>(st.st_size);
+    if (size > SIZE_MAX) {
+        ::close(fd);
+        return nullptr;
+    }
     void* map = ::mmap(nullptr, static_cast<size_t>(size), PROT_READ, MAP_PRIVATE, fd, 0);
     ::close(fd);
     if (map == MAP_FAILED) {
@@ -271,7 +306,9 @@ void* LookupInFileSymtab(const char* name, bool prefix) {
                 break;
             }
         }
-        if (symtab && strtab && FitsIn(symtab->sh_offset, symtab->sh_size, size) &&
+        if (symtab && strtab && symtab->sh_entsize == sizeof(Elf_Sym) &&
+            strtab->sh_type == SHT_STRTAB &&
+            FitsIn(symtab->sh_offset, symtab->sh_size, size) &&
             FitsIn(strtab->sh_offset, strtab->sh_size, size)) {
             const auto* syms = reinterpret_cast<const Elf_Sym*>(base + symtab->sh_offset);
             const char* strs = reinterpret_cast<const char*>(base + strtab->sh_offset);
