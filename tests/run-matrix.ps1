@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$Variant = $Variant.ToLowerInvariant()
 
 $sdk = $env:ANDROID_HOME
 if (-not $sdk) {
@@ -114,12 +115,14 @@ $component = 'com.ak4ne.arthooktest.test/androidx.test.runner.AndroidJUnitRunner
 $installArgs = @('install', '-r')
 if ($Abi) { $installArgs += @('--abi', $Abi.ToLowerInvariant()) }
 $instrumentArgs = @('shell', 'am', 'instrument', '-w', '-e', 'class',
-    'com.ak4ne.arthooktest.HookSuiteTest', '-e', 'matrix', 'true')
+    'com.ak4ne.arthooktest.HookSuiteTest', '-e', 'matrix', 'true',
+    '-e', 'expectedVariant', $Variant)
 if ($Only) {
     $instrumentArgs += @('-e', 'only', $Only)
     Write-Host "Running only $Only"
 }
 $instrumentArgs += $component
+$buildPattern = '(?m)^ARTHOOK_BUILD app=(debug|release) test=(debug|release)\r*$'
 $summaryPattern = '(?m)^ARTHOOK_RESULT abi=(\S+) bits=(32|64) pageBytes=(\d+) pass=(\d+) fail=(\d+) skip=(\d+) total=(\d+)\r*$'
 $results = @()
 foreach ($serial in $Serials) {
@@ -152,6 +155,7 @@ foreach ($serial in $Serials) {
         $detail = "test install: $($testInstall.Output)"
     } else {
         $run = Invoke-Adb $serial $instrumentArgs
+        $builds = [regex]::Matches($run.Output, $buildPattern)
         # Android can cancel instrumentation with a shortMsg even when
         # adb exits successfully. The runner's last line may lack a newline.
         if ($run.Output -match 'INSTRUMENTATION_RESULT: shortMsg=([^\r\n]+)') {
@@ -161,6 +165,12 @@ foreach ($serial in $Serials) {
                 $lastCase = $starts[$starts.Count - 1].Groups[1].Value
                 $detail += " The last case announced was $lastCase."
             }
+        } elseif ($builds.Count -eq 1 -and
+                  ($builds[0].Groups[1].Value -ne $Variant -or $builds[0].Groups[2].Value -ne $Variant)) {
+            $detail = "Requested $Variant, installed app=$($builds[0].Groups[1].Value) test=$($builds[0].Groups[2].Value). Rebuild both APKs."
+        } elseif ($builds.Count -ne 1 -and $run.Output -match $summaryPattern) {
+            # An older test APK can ignore expectedVariant and still report success.
+            $detail = 'Cannot verify the installed build. Rebuild both APKs without -SkipBuild.'
         } elseif ($run.Output -match $summaryPattern) {
             $loadedAbi = $Matches[1]
             $bits = [int]$Matches[2]

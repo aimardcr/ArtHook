@@ -1,6 +1,9 @@
 package com.ak4ne.arthooktest;
 
 import android.app.Instrumentation;
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -40,9 +43,27 @@ public class HookSuiteTest {
         InstrumentationRegistry.getInstrumentation().sendStatus(STATUS_IN_PROGRESS, status);
     }
 
+    private static String variant(ApplicationInfo app) {
+        return (app.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0 ? "debug" : "release";
+    }
+
+    private static void checkBuild(String expected) throws PackageManager.NameNotFoundException {
+        Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        Context test = instrumentation.getContext();
+        String appBuild = variant(instrumentation.getTargetContext().getApplicationInfo());
+        // Oreo's instrumentation context omits application flags. On Android 15,
+        // archive parsing can also omit FLAG_DEBUGGABLE. Query the installed package.
+        String testBuild = variant(test.getPackageManager().getApplicationInfo(test.getPackageName(), 0));
+        report("ARTHOOK_BUILD app=" + appBuild + " test=" + testBuild);
+        assertEquals("App and test APK builds differ", appBuild, testBuild);
+        if (expected != null) assertEquals("Unexpected app build", expected, appBuild);
+    }
+
     @Test
-    public void runArtHookSuite() {
+    public void runArtHookSuite() throws PackageManager.NameNotFoundException {
         Bundle args = InstrumentationRegistry.getArguments();
+        boolean matrix = "true".equals(args.getString("matrix"));
+        if (matrix) checkBuild(args.getString("expectedVariant"));
         String only = args.getString("only");
         boolean appOnly = "app_only".equals(only);
 
@@ -84,7 +105,6 @@ public class HookSuiteTest {
             assertEquals("Unknown test: " + only, 1, selected.size());
         }
         assertFalse("No compatibility cases selected", selected.isEmpty());
-        boolean matrix = "true".equals(args.getString("matrix"));
         // A native abort prevents the final summary from reaching the host.
         TestRunner.Summary s = r.run(selected, null, matrix && appOnly
                 ? name -> report("ARTHOOK_START " + name) : null);

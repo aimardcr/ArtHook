@@ -49,6 +49,14 @@ If Android cancels instrumentation with a `shortMsg`, the script prints
 that message and leaves the counts blank. A crashed run has no valid
 total. The script does not write a matrix report into the repository.
 
+The matrix checks the installed app and test APK against `-Variant` before
+running cases. In this project only debug builds set
+[`FLAG_DEBUGGABLE`](https://developer.android.com/reference/android/content/pm/ApplicationInfo#FLAG_DEBUGGABLE).
+If either build differs or an older test APK omits the build information,
+the matrix rejects the result. Rebuild both APKs without `-SkipBuild`.
+This check distinguishes debug from release. It cannot distinguish two
+revisions of the same build type.
+
 Automatic discovery selects devices that ADB lists as `device`. If you
 select an emulator with `-Serials` while it is listed as `offline`, the
 matrix waits for ADB to connect. An unknown serial or an unauthorized
