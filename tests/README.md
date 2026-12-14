@@ -87,6 +87,26 @@ ABI override during an update. If the loaded library differs from the request,
 the matrix reports a failure even when the selected case passes. Use a fresh
 emulator instance for a clean comparison.
 
+## Checking the test app
+
+After the matrix installs the app and its test APK, run these eight checks
+separately in PowerShell. Replace `emulator-5554` with the same ADB serial
+you used for the matrix.
+
+```powershell
+$classes = @(
+    'com.ak4ne.arthooktest.ManualRunTest'
+    'com.ak4ne.arthooktest.TestRunnerTimeoutTest'
+    'com.ak4ne.arthooktest.MainActivityLayoutTest'
+) -join ','
+$runner = 'com.ak4ne.arthooktest.test/androidx.test.runner.AndroidJUnitRunner'
+adb -s emulator-5554 shell am instrument -w -e class $classes $runner
+```
+
+`OK (8 tests)` covers activity recreation, timeouts, cancellation, layout
+and theme contrast. These checks run separately from the 67 app-only cases
+and do not establish device compatibility on their own.
+
 ## Categories
 
 | Category    | Focus |
