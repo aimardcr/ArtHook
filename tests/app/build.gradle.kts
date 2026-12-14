@@ -27,6 +27,17 @@ android {
         }
     }
 
+    // For a second process ABI on a dual-ABI device, let Package Manager
+    // select from a single JNI fixture instead of changing the ABI override.
+    providers.gradleProperty("artFixtureAbi").orNull?.let { abi ->
+        require(abi in setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")) {
+            "Unsupported artFixtureAbi: $abi"
+        }
+        defaultConfig.ndk.abiFilters.add(abi)
+        defaultConfig.externalNativeBuild.cmake.targets.add("artbaseline")
+        packaging.jniLibs.excludes.add("**/libarthooktest.so")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

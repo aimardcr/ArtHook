@@ -124,6 +124,23 @@ installed ART APEX package and version code. Missing module metadata is
 reported separately from test failures. Use the loaded ABI in the results
 table when comparing 32-bit and 64-bit processes on the same image.
 
+For a second ABI, `artFixtureAbi` builds an APK containing only the
+requested JNI fixture. The package manager can select that ABI without
+setting an install override. For example, to exercise a 32-bit process on
+a phone that supports both ARM ABIs, replace `DEVICE_SERIAL` below.
+
+```powershell
+.\gradlew.bat :app:assembleRelease :app:assembleReleaseAndroidTest -ParthookTestRelease=true -PartFixtureAbi=armeabi-v7a
+.\run-matrix.ps1 -Variant release -Only art_only -Serials DEVICE_SERIAL -SkipBuild
+```
+
+Check the loaded ABI in the table. The fixture build uses the same app ID
+and output paths as the normal test app, and omits the hook bridge.
+Rebuild and reinstall the universal APKs afterwards with
+`.\run-matrix.ps1 -Variant release -Only art_only -Serials DEVICE_SERIAL`.
+If the fixture cannot load, the ABI check fails and the six dependent
+JNI cases report skips.
+
 ## Checking the test app
 
 After the matrix installs the app and its test APK, run these eight checks
