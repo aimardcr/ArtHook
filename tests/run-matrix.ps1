@@ -152,7 +152,11 @@ foreach ($serial in $Serials) {
         $detail = "test install: $($testInstall.Output)"
     } else {
         $run = Invoke-Adb $serial $instrumentArgs
-        if ($run.Output -match $summaryPattern) {
+        # Android can cancel instrumentation with a shortMsg even when
+        # adb exits successfully. The runner's last line may lack a newline.
+        if ($run.Output -match 'INSTRUMENTATION_RESULT: shortMsg=([^\r\n]+)') {
+            $detail = "Android ended instrumentation. $($Matches[1])"
+        } elseif ($run.Output -match $summaryPattern) {
             $loadedAbi = $Matches[1]
             $bits = [int]$Matches[2]
             $pageBytes = [int]$Matches[3]

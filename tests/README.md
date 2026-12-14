@@ -42,7 +42,9 @@ Pass `-Serials emulator-5554,emulator-5562` to select devices or `-SkipBuild`
 to reuse existing APKs. The table includes the ABI of the loaded test library,
 process bitness, page size in bytes and counts for the selected cases. The
 script exits nonzero if any case fails or skips, or if results are missing.
-It does not write a matrix report into the repository.
+If Android cancels instrumentation with a `shortMsg`, the script prints
+that message and leaves the counts blank. A crashed run has no valid
+total. The script does not write a matrix report into the repository.
 
 Automatic discovery selects devices that ADB lists as `device`. If you
 select an emulator with `-Serials` while it is listed as `offline`, the
