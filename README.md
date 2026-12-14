@@ -193,14 +193,15 @@ We never hardcode `ArtMethod` offsets per Android version. Instead, at
 | `sizeof(ArtMethod)`                         | Resolve 6 `java.lang.Object` methods to their underlying `ArtMethod` pointers (JNI IDs may be indices), sort, and take the smallest plausible spacing. |
 | `access_flags_` offset                      | The low 16 bits hold standard JVM dex flags. For 4 `public` instance methods of `Object`, those bits can only contain `{kAccPublic, kAccFinal, kAccNative}`. Scan for the unique 32-bit word where every probe satisfies that invariant. |
 | `entry_point_from_jni_` & `_quick_compiled_code_` offsets | Structural: the trailing `PtrSizedFields` is `(data_, entry_point_from_quick_compiled_code_)` on every Android with ART since 6.0, so both offsets fall out of `sizeof(ArtMethod)`. |
-| `jni_bridge_quick_entry` (= `art_quick_generic_jni_trampoline`) | Required for *non-native* hooks. Sample a fresh instance-native method's quick entry, or resolve the libart symbol or a native `Object` method's quick entry. If no usable bridge is found, non-native hooks return `kNoJniBridge`. |
+| `jni_bridge_quick_entry` (= `art_quick_generic_jni_trampoline`) | Required for *non-native* hooks. Sample a fresh instance-native method's quick entry, resolve the libart symbol, locate it in ART's thread quick-entry table, or sample a native `Object` method. If no usable bridge is found, non-native hooks return `kNoJniBridge`. |
 
 If the layout checks fail or return an ambiguous result, `Initialize()`
 returns `kLayoutDiscoveryFailed` and the library refuses to install hooks.
 Bridge discovery can fail separately while native hooks remain available.
-`Initialize(env, true)` also hooks fresh native and Java probe methods, checks
-their backups and restoration, and reports a failed probe before publishing
-first-time readiness.
+Every initialization probes a fresh Java method through both JNI and a Java
+bytecode caller to choose the quick-proxy backend. `Initialize(env, true)`
+also checks fresh native and Java probes, their backups, and restoration before
+publishing first-time readiness.
 
 The implementation lives in [`src/art/Layout.cpp`](src/art/Layout.cpp) and
 is the most safety-critical part of the codebase.
@@ -224,16 +225,16 @@ A hook installation does the following:
 2. Snapshot the current access flags + both entry points (used to undo).
 3. Allocate a backup ArtMethod and `memcpy` the original into it. Return
    that to the caller as a callable `jmethodID`.
-4. Rewrite the access flags: set `kAccNative |
-   kAccCompileDontBother` while preserving the method's visibility and
-   synchronization flags; clear the cluster of dispatch-shortcut bits
-   listed in `src/art/AccessFlags.h` (`kAccFastNative`, `kAccCriticalNative`,
-   `kAccPreCompiled`, `kAccIntrinsified`, etc.). This forces ART onto the
-   generic JNI dispatch path that consults the entry-point fields.
-5. Build an RX trampoline pointing at the user's replacement and install
-   it as `entry_point_from_jni_`. For *non-native* targets also install
-   the captured generic-JNI bridge as `entry_point_from_quick_compiled_code_`
-   so quick callers go through it before reaching JNI.
+4. For a native target, replace its JNI entry. For a non-native target on a
+   runtime that passes the bytecode dispatch probe, keep the target non-native
+   and point its quick entry to a class-owned native proxy. The proxy uses the
+   generic JNI bridge to call the replacement. Clear `kAccPreCompiled` so new
+   JIT callers cannot inline the original body while the hook is installed.
+5. If the quick-proxy probe fails, use the earlier method-kind backend for
+   ordinary Java methods. It marks the target native and installs the captured
+   generic JNI bridge. On ART 14 and newer, copied interface defaults return
+   `kUnsupportedTarget` in this case because changing their method kind can
+   abort ART's Profile Saver.
 
 `Unhook()` restores the saved access flags and entry points and releases the
 declaring-class GlobalRef. The trampoline slot and backup ArtMethod slot are
@@ -254,15 +255,15 @@ and suspend mutator threads while changing the target's method fields. If
 either ART helper is unavailable, the operation returns an error without
 changing the target.
 
-For a non-native target, a call already in progress can retain the native JNI
-dispatch decision after the method is restored to Java. Repeatedly unhooking
-while another thread invoked the target crashed in ART's generic JNI
-trampoline on Android 8/12 emulators and both tested ARM phones. The phone
-traces include interpreter dispatch, so pausing JIT during the transition is
-insufficient. Stop new calls and wait for all current calls to finish before
-`Unhook`. Restarting the same warmed caller afterward passed 30 repeated runs
-on each emulator and 20 on each phone; this does not establish safety on
-unknown ART builds.
+The quick-proxy backend keeps the target non-native for the whole hook
+lifecycle. Its active-caller `Unhook` stress case passed on both physical
+phones in debug and release builds and on selected emulators, including API
+26 release and API 33/35/37 debug. If the bytecode dispatch probe rejects the
+proxy, ArtHook uses the legacy backend. An in-flight call on that backend can
+retain native JNI dispatch after `Unhook` restores the method to Java and
+crash ART. Stop new calls and wait for current calls to finish before
+`Unhook` on those builds. The stress results do not prove safety on every OEM
+runtime or for untested method shapes.
 
 For live result changes, `Hooked::replace()` keeps the native dispatch path
 intact. Its opt-in concurrent pass-through gate passed on emulators at every
@@ -280,9 +281,13 @@ called the original method and dispatches normally.
   The current 68-case debug suite passed without skips on emulators at every
   API level from 26 through 37, including an Android 17 x86_64 emulator with
   16 KiB pages. The release suite passed 68/68 on Android 12 ARM32 and Android
-  16 ARM64 phones.
-  Concurrent `Unhook` remains unsafe as described above. Unknown
-  OEM builds may return `kNoJniBridge` for non-native hooks.
+  16 ARM64 phones. An API 26 x86 release emulator passed 60/68: compiled
+  callers bypassed hooks in two cases, and those failures left hooks installed
+  for six later cases in the same test process. A fresh bytecode probe cannot
+  rule out already-compiled or AOT-inlined callers.
+  Concurrent `Unhook` still requires caller quiescence when the quick-proxy
+  probe fails. Unknown OEM builds may return `kNoJniBridge` for non-native
+  hooks.
 - A native method that has never been called or bound with `RegisterNatives`
   may still point at ART's lazy JNI lookup stub. That stub is not a callable
   JNI implementation. Requesting a backup for such a method returns
@@ -316,13 +321,12 @@ called the original method and dispatches normally.
   16 ARM64 phones and the Android 17 x86_64 emulator. The Android 12 phone
   runs an ART 17 module, so ArtHook reads the active ART generation separately
   from the Android SDK level.
-- On Android 12 and older, a debuggable app can force interpreter dispatch for
-  a copied default method. The native proxy's quick entry is then bypassed.
-  This was observed on the Android 12 ARM32 phone with its ART 17 module;
-  release dispatch on the same phone passes the full suite. ART 13 and older
-  uses the earlier method-kind path, which passed the debug suite on the API
-  26-33 emulators. Avoid copied default hooks on older debuggable apps with a
-  newer ART module until interpreter dispatch is supported for the proxy.
+- Some older ART builds interpret Java callers even though JNI calls reach a
+  quick entry. The bytecode caller probe detects this and keeps the working
+  method-kind backend for those builds. On ART 14 and newer, if the proxy
+  cannot pass that probe, copied defaults return `kUnsupportedTarget` instead
+  of risking a Profile Saver abort. The Android 12 ARM32 phone with an ART 17
+  module passes the proxy probe and the full suite in both debug and release.
 - Raw non-native backup IDs refer to class-owned method slots. ART visits
   those slots during moving GC. `RefreshBackup()` remains as a validation API
   for installed hooks; callers no longer need it for GC safety. Backup slots

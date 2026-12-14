@@ -75,11 +75,11 @@ when testing an unverified ART build.
 | `jit_warmup_during_hook_install` | A second thread repeatedly invokes a method during JIT warmup while the hook is installed. The thread exits before unhook, avoiding ART's known in-flight JNI dispatch path. |
 | `unhook_after_caller_quiesces` | Warm a caller while hooked, wait for it to exit, unhook, then run the same caller code again and verify the original result. |
 
-The destructive `unhook_during_active_caller` stress case is excluded from
-normal runs. On affected ART builds it crashes the test process. Run it only
-on a disposable emulator with `-e only unhook_during_active_caller`; it is
-the regression gate for a future dispatch design that removes the native
-method-kind transition.
+The opt-in `unhook_during_active_caller` stress case is excluded from normal
+runs. It passed on both physical phones and selected emulators when ART's
+bytecode dispatch probe selected the quick-proxy backend. The legacy backend
+can still crash with active callers. Run the case on a disposable process with
+`-e only unhook_during_active_caller` when validating a new ART build.
 
 `native_passthrough_during_active_caller` is also opt-in. It keeps the
 installed method native while repeatedly switching its JNI function between
