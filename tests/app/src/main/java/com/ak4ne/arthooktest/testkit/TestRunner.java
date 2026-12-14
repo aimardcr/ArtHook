@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 public final class TestRunner {
     public static final String TAG = "arthook-test";
@@ -92,6 +93,10 @@ public final class TestRunner {
     }
 
     public Summary run(List<Entry> subset, ProgressListener listener) {
+        return run(subset, listener, null);
+    }
+
+    public Summary run(List<Entry> subset, ProgressListener listener, Consumer<String> onStart) {
         Summary s = new Summary();
         ExecutorService exec = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "arthook-test");
@@ -103,6 +108,7 @@ public final class TestRunner {
             for (int i = 0; i < subset.size(); i++) {
                 Entry e = subset.get(i);
                 Log.i(logTag, "RUN test=" + e.name);
+                if (onStart != null) onStart.accept(e.name);
                 TestResult r = runOne(exec, e);
                 s.add(r);
                 if (listener != null) listener.onProgress(r, i, subset.size());

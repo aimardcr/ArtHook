@@ -156,6 +156,11 @@ foreach ($serial in $Serials) {
         # adb exits successfully. The runner's last line may lack a newline.
         if ($run.Output -match 'INSTRUMENTATION_RESULT: shortMsg=([^\r\n]+)') {
             $detail = "Android ended instrumentation. $($Matches[1])"
+            $starts = [regex]::Matches($run.Output, '(?m)^ARTHOOK_START ([a-zA-Z0-9_]+)\r*$')
+            if ($starts.Count -gt 0) {
+                $lastCase = $starts[$starts.Count - 1].Groups[1].Value
+                $detail += " The last case announced was $lastCase."
+            }
         } elseif ($run.Output -match $summaryPattern) {
             $loadedAbi = $Matches[1]
             $bits = [int]$Matches[2]

@@ -34,6 +34,12 @@ import static org.junit.Assert.assertFalse;
 public class HookSuiteTest {
     private static final int STATUS_IN_PROGRESS = 2;
 
+    private static void report(String line) {
+        Bundle status = new Bundle();
+        status.putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n" + line + "\n");
+        InstrumentationRegistry.getInstrumentation().sendStatus(STATUS_IN_PROGRESS, status);
+    }
+
     @Test
     public void runArtHookSuite() {
         Bundle args = InstrumentationRegistry.getArguments();
@@ -78,14 +84,14 @@ public class HookSuiteTest {
             assertEquals("Unknown test: " + only, 1, selected.size());
         }
         assertFalse("No compatibility cases selected", selected.isEmpty());
-        TestRunner.Summary s = r.run(selected, null);
-        if ("true".equals(args.getString("matrix"))) {
-            Bundle status = new Bundle();
-            status.putString(Instrumentation.REPORT_KEY_STREAMRESULT,
-                    "\nARTHOOK_RESULT " + TestEnvironment.describe()
+        boolean matrix = "true".equals(args.getString("matrix"));
+        // A native abort prevents the final summary from reaching the host.
+        TestRunner.Summary s = r.run(selected, null, matrix && appOnly
+                ? name -> report("ARTHOOK_START " + name) : null);
+        if (matrix) {
+            report("ARTHOOK_RESULT " + TestEnvironment.describe()
                     + " pass=" + s.pass + " fail=" + s.fail + " skip=" + s.skip
-                    + " total=" + s.total() + "\n");
-            InstrumentationRegistry.getInstrumentation().sendStatus(STATUS_IN_PROGRESS, status);
+                    + " total=" + s.total());
         }
 
         // Embed each failure and skip reason in the assertion message.

@@ -73,6 +73,10 @@ case.
 
     .\run-matrix.ps1 -Variant release -Only app_only
 
+The app-only matrix announces each case before starting it. If Android
+cancels instrumentation, the warning includes the last case announced.
+An asynchronous crash can originate in an earlier case or another thread.
+
 Pass a single case name to `-Only` to isolate it. This example selects the
 32-bit build on an emulator that supports both x86 and x86_64.
 

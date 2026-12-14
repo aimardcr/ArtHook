@@ -9,6 +9,9 @@ import com.ak4ne.arthooktest.testkit.TestThreads;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -91,7 +94,9 @@ public class TestRunnerTimeoutTest {
         });
         runner.add("runner", "later", () -> laterRan.set(true));
 
-        TestRunner.Summary summary = runner.run(runner.entries(), null);
+        List<String> starts = new ArrayList<>();
+        TestRunner.Summary summary = runner.run(runner.entries(), null, starts::add);
+        assertEquals(Collections.singletonList("ignores_interrupt"), starts);
         assertEquals(0, summary.pass);
         assertEquals(1, summary.fail);
         assertEquals(1, summary.skip);
