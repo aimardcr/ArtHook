@@ -298,6 +298,10 @@ Status InstallHookLocked(
     JNIEnv* env, jclass declaring, const char* name, const char* signature,
     ArtMethodPtr target, void* replacement, void** backup_out) {
     if (g_hooks.find(target) != g_hooks.end()) return Status::kAlreadyHooked;
+    // An abstract slot has no callable body. Concrete implementations dispatch
+    // through their own ArtMethod, so installing here would report a hook that
+    // can never see those calls.
+    if (GetAccessFlags(target) & kAccAbstract) return Status::kUnsupportedTarget;
 
     ScopedJitSuspend jit_pause;
     if (!jit_pause.active()) return Status::kJitSuspendUnavailable;

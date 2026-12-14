@@ -26,7 +26,7 @@ enum class Status {
     kJitSuspendUnavailable,  // ART cannot be quiesced for a method-kind change
     kSuspendAllUnavailable,  // ART mutators cannot be suspended for patching
     kGcCriticalSectionUnavailable,  // ART cannot exclude GC while copying a method
-    kUnsupportedTarget,  // the target cannot be identified by this API
+    kUnsupportedTarget,  // the target cannot be safely hooked through this API
 };
 
 // Discovers the ArtMethod layout and probes Java bytecode dispatch to select

@@ -46,11 +46,9 @@ public final class FailureTests {
         });
 
         r.add(CAT, "hook_abstract_method", () -> {
-            // Same expectation as ModifierTests.abstract_method_graceful,
-            // no crash. Reuse the same key.
             int rc = NativeBridge.installHook("abstract_method");
-            // Either zero (best-effort install) or non-zero, both fine.
-            if (rc == 0) NativeBridge.uninstallHook("abstract_method");
+            Assert.expectEq(NativeBridge.STATUS_UNSUPPORTED_TARGET, rc,
+                            "abstract slot must not report a working hook");
         });
     }
 }

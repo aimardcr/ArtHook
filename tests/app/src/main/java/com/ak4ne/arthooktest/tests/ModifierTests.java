@@ -38,25 +38,11 @@ public final class ModifierTests {
         });
 
         r.add(CAT, "abstract_method_graceful", () -> {
-            // We try to hook an abstract method. Either the engine refuses
-            // (any non-zero status is acceptable) OR it installs but the
-            // hook never fires (abstract methods aren't directly invoked).
-            // Either way, we should not crash.
             int rc = NativeBridge.installHook("abstract_method");
-            if (rc != 0) {
-                // graceful refusal, what we hope for
-                return;
-            }
-            try {
-                Targets.ConcreteAbstract c = new Targets.ConcreteAbstract();
-                int v = c.abstractM();
-                // Concrete override should still return 7, hooking the
-                // *abstract* slot shouldn't affect the concrete's vtable
-                // entry.
-                Assert.expectEq(7, v, "concrete override should be intact");
-            } finally {
-                NativeBridge.uninstallHook("abstract_method");
-            }
+            Assert.expectEq(NativeBridge.STATUS_UNSUPPORTED_TARGET, rc,
+                            "abstract slot must be rejected");
+            Targets.ConcreteAbstract c = new Targets.ConcreteAbstract();
+            Assert.expectEq(7, c.abstractM(), "concrete override should be intact");
         });
 
         r.add(CAT, "native_registered_via_register_natives", () -> {
