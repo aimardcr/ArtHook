@@ -42,6 +42,13 @@ public:
 // Internal: true if `target` (an ArtMethodPtr) currently has a hook record.
 bool IsTargetHooked(void* target);
 
+// Internal lifecycle generation, used to retry resolution if another thread
+// changed a method while JNI lookup was in progress.
+uint64_t LifecycleGeneration();
+constexpr unsigned kMaxLifecycleRetries = 64;
+Status DeoptimizeIfUnchanged(uint64_t generation, void* target,
+                             Status (*deoptimize)(void*), bool* retry);
+
 }  // namespace arthook
 
 #endif  // ARTHOOK_HOOK_HOOKENGINE_H_

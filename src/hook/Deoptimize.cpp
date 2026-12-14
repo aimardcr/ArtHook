@@ -62,13 +62,18 @@ Status DeoptimizeTarget(ArtMethodPtr target) {
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature) {
     if (!IsInitialized()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature) return Status::kInvalidArgument;
-    ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
-    if (!target) return Status::kMethodNotFound;
-    if (IsTargetHooked(target)) {
-        LOGW("Deoptimize: target is hooked; deoptimize callers, not the hooked method");
-        return Status::kAlreadyHooked;
+    for (unsigned attempt = 0; attempt < kMaxLifecycleRetries; ++attempt) {
+        uint64_t generation = LifecycleGeneration();
+        ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
+        bool retry = false;
+        Status status = DeoptimizeIfUnchanged(generation, target, DeoptimizeTarget, &retry);
+        if (retry) continue;
+        if (status == Status::kAlreadyHooked) {
+            LOGW("Deoptimize: target is hooked; deoptimize callers, not the hooked method");
+        }
+        return status;
     }
-    return DeoptimizeTarget(target);
+    return Status::kInternalError;
 }
 
 }  // namespace arthook

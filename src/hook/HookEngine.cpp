@@ -2,8 +2,10 @@
 //
 // HookEngine: install/remove ArtMethod-level hooks.
 //
-// Threading: install/remove take g_mutex; invocation is lock-free (entry
-// writes are word-sized and aligned). Because invocation is lock-free,
+// Threading: g_mutex protects hook records and method edits. JNI resolution
+// occurs outside the lock; named installs recheck the registry, while
+// reflected-hook lookups retry on lifecycle changes. Invocation is lock-free
+// (entry writes are word-sized and aligned). Because invocation is lock-free,
 // Unhook leaks the trampoline page rather than risk freeing one a thread is
 // still executing.
 
@@ -60,6 +62,7 @@ std::atomic<bool> g_initialized{false};
 std::mutex g_init_mutex;
 thread_local bool g_self_test_active = false;
 std::mutex g_mutex;
+uint64_t g_generation = 0;  // protected by g_mutex
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
 std::vector<BackupPool> g_backup_pools;
 
@@ -344,6 +347,31 @@ Status InstallHookLocked(
     }
 
     g_hooks.emplace(target, std::move(e));
+    ++g_generation;
+    return Status::kOk;
+}
+
+Status UnhookEntryLocked(JNIEnv* env, decltype(g_hooks.begin()) it,
+                         const char* name, const char* signature) {
+    ArtMethodPtr target = it->first;
+    ScopedJitSuspend jit_pause;
+    if (!jit_pause.active()) return Status::kJitSuspendUnavailable;
+
+    HookEntry& e = it->second;
+    {
+        ScopedSuspendAll mutator_pause;
+        if (!mutator_pause.active()) return Status::kSuspendAllUnavailable;
+        SetEntryPointFromQuickCompiledCode(target, e.original_quick_entry);
+        SetEntryPointFromJni(target, e.original_jni_entry);
+        SetAccessFlags(target, e.original_flags);
+    }
+
+    // Retain the backup pool and pooled trampoline slot: invocation is
+    // lock-free, so a thread may still use either after the transition.
+    if (e.declaring_class_ref) env->DeleteGlobalRef(e.declaring_class_ref);
+    g_hooks.erase(it);
+    ++g_generation;
+    LOGI("Unhooked %s%s (target=%p)", name, signature, target);
     return Status::kOk;
 }
 
@@ -370,6 +398,23 @@ jclass DeclaringClassOfReflected(JNIEnv* env, jobject reflected) {
 }
 
 }  // namespace
+
+uint64_t LifecycleGeneration() {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_generation;
+}
+
+Status DeoptimizeIfUnchanged(uint64_t generation, void* target,
+                             Status (*deoptimize)(void*), bool* retry) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    *retry = g_generation != generation;
+    if (*retry) return Status::kOk;
+    if (!target) return Status::kMethodNotFound;
+    if (g_hooks.find(target) != g_hooks.end()) return Status::kAlreadyHooked;
+    Status status = deoptimize(target);
+    if (status == Status::kOk) ++g_generation;
+    return status;
+}
 
 Status HookEngine::Initialize(JNIEnv* env, bool verify) {
     if (!env) return Status::kInvalidArgument;
@@ -419,9 +464,14 @@ Status HookEngine::Hook(JNIEnv* env,
         }
     }
     ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
-    if (!target) return Status::kMethodNotFound;
 
     std::lock_guard<std::mutex> lk(g_mutex);
+    // GetMethodID can initialize the class and reenter ArtHook. Check again
+    // after lookup, including when resolving the target failed.
+    if (FindNamedHookLocked(env, clazz, name, signature) != g_hooks.end()) {
+        return Status::kAlreadyHooked;
+    }
+    if (!target) return Status::kMethodNotFound;
     Status s = InstallHookLocked(env, clazz, name, signature, target, replacement, backup_out);
     if (s == Status::kOk) {
         if (original_flags_out) *original_flags_out = g_hooks.at(target).original_flags;
@@ -443,9 +493,6 @@ Status HookEngine::HookReflected(JNIEnv* env,
     if (!env || !reflected || !replacement) return Status::kInvalidArgument;
     ArtMethodPtr target = ArtMethodFromReflected(env, reflected);
     if (!target) return Status::kMethodNotFound;
-    // The reflected interface method identifies no concrete copied method.
-    // Installing on that slot can report success while dispatch bypasses it.
-    if (GetAccessFlags(target) & kAccDefault) return Status::kUnsupportedTarget;
 
     // The method's storage belongs to its declaring class. Do not install a
     // hook if we cannot keep that class alive.
@@ -453,6 +500,16 @@ Status HookEngine::HookReflected(JNIEnv* env,
     if (!declaring) return Status::kMethodNotFound;
 
     std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_hooks.find(target) != g_hooks.end()) {
+        env->DeleteLocalRef(declaring);
+        return Status::kAlreadyHooked;
+    }
+    // The reflected interface method identifies no concrete copied method.
+    // Installing on that slot can report success while dispatch bypasses it.
+    if (GetAccessFlags(target) & kAccDefault) {
+        env->DeleteLocalRef(declaring);
+        return Status::kUnsupportedTarget;
+    }
     Status s = InstallHookLocked(env, declaring, nullptr, nullptr, target, replacement, backup_out);
     if (declaring) env->DeleteLocalRef(declaring);
     if (s == Status::kOk) {
@@ -467,59 +524,78 @@ Status HookEngine::ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
                                 const char* signature, void* replacement) {
     if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !replacement) return Status::kInvalidArgument;
-    ArtMethodPtr target = ResolveInstalledTarget(env, clazz, name, signature);
-    if (!target) return Status::kMethodNotFound;
-    std::lock_guard<std::mutex> lk(g_mutex);
-    if (g_hooks.find(target) == g_hooks.end()) return Status::kNotHooked;
-    SetEntryPointFromJni(target, replacement);
-    return Status::kOk;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        auto it = FindNamedHookLocked(env, clazz, name, signature);
+        if (it != g_hooks.end()) {
+            SetEntryPointFromJni(it->first, replacement);
+            ++g_generation;
+            return Status::kOk;
+        }
+    }
+    for (unsigned attempt = 0; attempt < kMaxLifecycleRetries; ++attempt) {
+        uint64_t generation = LifecycleGeneration();
+        ArtMethodPtr target = ResolveInstalledTarget(env, clazz, name, signature);
+        std::lock_guard<std::mutex> lk(g_mutex);
+        if (g_generation != generation) continue;
+        if (!target) return Status::kMethodNotFound;
+        if (g_hooks.find(target) == g_hooks.end()) return Status::kNotHooked;
+        SetEntryPointFromJni(target, replacement);
+        ++g_generation;
+        return Status::kOk;
+    }
+    return Status::kInternalError;
 }
 
 Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* signature, jmethodID backup) {
     if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature || !backup) return Status::kInvalidArgument;
-    ArtMethodPtr target = ResolveInstalledTarget(env, clazz, name, signature);
-    if (!target) return Status::kMethodNotFound;
-    std::lock_guard<std::mutex> lk(g_mutex);
-    auto it = g_hooks.find(target);
-    if (it == g_hooks.end()) return Status::kNotHooked;
-    if (ArtMethodToMethodId(it->second.backup_storage) != backup) {
-        return Status::kInvalidArgument;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        auto it = FindNamedHookLocked(env, clazz, name, signature);
+        if (it != g_hooks.end()) {
+            return ArtMethodToMethodId(it->second.backup_storage) == backup
+                       ? Status::kOk : Status::kInvalidArgument;
+        }
     }
-    // ART now tracks this root through the holder class's method array.
-    return Status::kOk;
+    for (unsigned attempt = 0; attempt < kMaxLifecycleRetries; ++attempt) {
+        uint64_t generation = LifecycleGeneration();
+        ArtMethodPtr target = ResolveInstalledTarget(env, clazz, name, signature);
+        std::lock_guard<std::mutex> lk(g_mutex);
+        if (g_generation != generation) continue;
+        if (!target) return Status::kMethodNotFound;
+        auto it = g_hooks.find(target);
+        if (it == g_hooks.end()) return Status::kNotHooked;
+        if (ArtMethodToMethodId(it->second.backup_storage) != backup) {
+            return Status::kInvalidArgument;
+        }
+        // ART now tracks this root through the holder class's method array.
+        return Status::kOk;
+    }
+    return Status::kInternalError;
 }
 
 Status HookEngine::Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature) {
     if (!ReadyForHook()) return Status::kNotInitialized;
     if (!env || !clazz || !name || !signature) return Status::kInvalidArgument;
-    ArtMethodPtr target = ResolveInstalledTarget(env, clazz, name, signature);
-    if (!target) return Status::kMethodNotFound;
-
-    std::lock_guard<std::mutex> lk(g_mutex);
-    auto it = g_hooks.find(target);
-    if (it == g_hooks.end()) return Status::kNotHooked;
-
-    ScopedJitSuspend jit_pause;
-    if (!jit_pause.active()) return Status::kJitSuspendUnavailable;
-
-    HookEntry& e = it->second;
     {
-        ScopedSuspendAll mutator_pause;
-        if (!mutator_pause.active()) return Status::kSuspendAllUnavailable;
-        SetEntryPointFromQuickCompiledCode(target, e.original_quick_entry);
-        SetEntryPointFromJni(target, e.original_jni_entry);
-        SetAccessFlags(target, e.original_flags);
+        std::lock_guard<std::mutex> lk(g_mutex);
+        auto it = FindNamedHookLocked(env, clazz, name, signature);
+        if (it != g_hooks.end()) return UnhookEntryLocked(env, it, name, signature);
     }
+    for (unsigned attempt = 0; attempt < kMaxLifecycleRetries; ++attempt) {
+        uint64_t generation = LifecycleGeneration();
+        ArtMethodPtr target = ResolveInstalledTarget(env, clazz, name, signature);
+        std::lock_guard<std::mutex> lk(g_mutex);
+        if (g_generation != generation) continue;
+        if (!target) return Status::kMethodNotFound;
+        auto it = g_hooks.find(target);
+        if (it == g_hooks.end()) return Status::kNotHooked;
 
-    // Retain the backup pool and pooled trampoline slot: invocation is
-    // lock-free, so a thread may still use either after the transition.
-    if (e.declaring_class_ref) env->DeleteGlobalRef(e.declaring_class_ref);
-
-    g_hooks.erase(it);
-    LOGI("Unhooked %s%s (target=%p)", name, signature, target);
-    return Status::kOk;
+        return UnhookEntryLocked(env, it, name, signature);
+    }
+    return Status::kInternalError;
 }
 
 // ---- Public API forwarders -------------------------------------------------

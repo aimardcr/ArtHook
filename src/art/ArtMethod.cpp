@@ -100,7 +100,9 @@ bool ReadableRange(uintptr_t start, size_t length, bool* maps_available = nullpt
 // even though invoke-virtual dispatches through this copy. Find the copy by
 // validating ART's length-prefixed method array and comparing reflected method
 // identities; never use an unvalidated adjacent address as a hook target.
-ArtMethodPtr FindCopiedDefaultMethod(JNIEnv* env, jclass clazz, jmethodID canonical_id) {
+ArtMethodPtr FindCopiedDefaultMethod(JNIEnv* env, jclass clazz, jmethodID canonical_id,
+                                     bool* concrete_class) {
+    *concrete_class = true;
     jclass class_class = env->FindClass("java/lang/Class");
     jclass method_class = env->FindClass("java/lang/reflect/Method");
     if (!class_class || !method_class) {
@@ -123,8 +125,15 @@ ArtMethodPtr FindCopiedDefaultMethod(JNIEnv* env, jclass clazz, jmethodID canoni
         env->DeleteLocalRef(method_class);
         return nullptr;
     }
-    if (env->CallBooleanMethod(clazz, is_interface) || env->ExceptionCheck()) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
+    jboolean interface_class = env->CallBooleanMethod(clazz, is_interface);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(class_class);
+        env->DeleteLocalRef(method_class);
+        return nullptr;
+    }
+    if (interface_class) {
+        *concrete_class = false;
         env->DeleteLocalRef(class_class);
         env->DeleteLocalRef(method_class);
         return nullptr;
@@ -274,8 +283,13 @@ ArtMethodPtr ArtMethodFromJniBinding(JNIEnv* env, jclass clazz, const char* name
         }
     }
     if (out && Layout().valid && !is_static && (GetAccessFlags(out) & kAccDefault)) {
-        ArtMethodPtr copy = FindCopiedDefaultMethod(env, clazz, id);
+        bool concrete_class = false;
+        ArtMethodPtr copy = FindCopiedDefaultMethod(env, clazz, id, &concrete_class);
         if (copy) out = copy;
+        else if (concrete_class) {
+            LOGE("Copied default method not found for %s%s", name, sig);
+            return nullptr;
+        }
     }
     return out;
 }
