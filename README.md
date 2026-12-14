@@ -372,6 +372,11 @@ See [`tests/TESTING.md`](tests/TESTING.md) for what each category covers.
 The suite requires its core non-native hook test to run; a missing JNI bridge
 is reported as a compatibility failure, not a green run.
 
+The separate [ART runtime controls](tests/README.md#art-runtime-controls)
+exercise Java and JNI without initializing ArtHook. Their
+[results by OS build, ART module and ABI](tests/TESTING.md#art-runtime-controls)
+provide a baseline for comparing devices.
+
 ## Examples
 
 [`examples/ssl_bypass/`](examples/ssl_bypass) is a complete payload that

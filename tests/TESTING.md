@@ -34,6 +34,57 @@ ARM64), three x86 emulators (API 26, 27, 28) and three x86_64 emulators
 These checks ran without initializing ArtHook. They leave the runtime
 compatibility results and unresolved failures below unchanged.
 
+## ART runtime controls
+
+On 2026-12-14, [`-Only art_only`](README.md#art-runtime-controls) ran 13
+managed cases and seven JNI cases per process. This selection uses
+`libartbaseline.so` and leaves ArtHook uninitialized. The results describe
+the app's original methods and its JNI fixture. They do not establish
+hook compatibility or resolve the release failures in the next section.
+
+Across 20 device and ABI combinations, the controls passed **400/400 in debug**
+and **400/400 in release**. Each listed ABI contributed one verified
+20-case run per build. Pages were 4 KiB except on API 37, which used 16 KiB.
+The ART column records the package name and version code from Package
+Manager when available. A version code alone does not identify the OS build.
+
+| API | Device | Android build ID | ART package and version code | Loaded ABI |
+|---:|---|---|---|---|
+| 26 | Emulator | `OSR1.180418.026` | Unavailable | x86 |
+| 27 | Emulator | `OSM1.180201.023` | Unavailable | x86 |
+| 28 | Emulator | `PSR1.180720.012` | Unavailable | x86 |
+| 29 | Emulator | `QSR1.210820.001` | Unavailable | x86, x86_64 |
+| 30 | Emulator | `RSR1.210722.013.A2` | `com.android.art` 1 | x86, x86_64 |
+| 31 | Moto G Pure | `S3RH32.20-42-10-14` | `com.google.android.art` 371000140 | armeabi-v7a |
+| 31 | Emulator | `SE1A.220826.006.A1` | `com.android.art` 319999900 | x86_64 |
+| 32 | Emulator | `SE1B.240122.005` | `com.android.art` 319999900 | x86_64 |
+| 33 | Emulator | `TE1A.240213.009` | `com.google.android.art` 331711080 | x86_64 |
+| 34 | Emulator | `UE1A.230829.050` | `com.google.android.art` 340818082 | x86_64, arm64-v8a |
+| 35 | Emulator | `AE3A.240806.043` | `com.google.android.art` 350820300 | x86_64, arm64-v8a |
+| 36 | 2409FPCC4G | `BP2A.250605.031.A3` | `com.google.android.art` 373041800 | armeabi-v7a, arm64-v8a |
+| 36 | Emulator | `BE2A.250530.026.D1` | `com.android.art` 360499999 | x86_64 |
+| 37 | Emulator | `CP41.260831.015` | `com.google.android.art` 372899999 | x86_64, arm64-v8a |
+
+The ARM64 emulator entries used the ARM64 JNI fixture on x86_64 system
+images that advertised both ABIs. The two phones provide the physical
+device results. Interrupted ADB runs and mismatched ABIs were rejected
+and repeated before counting a configuration.
+
+Extra runs with [CheckJNI](https://developer.android.com/ndk/guides/jni-tips)
+passed on API 29 (x86 and x86_64) and API 36 (x86_64) in both builds.
+Each process logged that JNI checking was active. These repeats are
+excluded from the matrix totals.
+
+Two installation details affected the measurements.
+
+- On API 30 an update requested x86 but loaded x86_64. The matrix rejected
+  that run. A fresh emulator session loaded x86.
+- On the API 36 phone, launching 32-bit instrumentation against an ARM64
+  installation passed the 13 managed cases but attempted to load a 64-bit
+  JNI library. The runner reported one load failure and six dependent
+  skips. Building the app with `-PartFixtureAbi=armeabi-v7a` passed all 20
+  cases. Reinstalling the universal APK restored ARM64 with no ABI override.
+
 ## App-only compatibility results
 
 [`-Only app_only`](README.md) runs 67 cases in one process and excludes

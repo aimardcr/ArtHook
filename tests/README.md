@@ -141,6 +141,11 @@ Rebuild and reinstall the universal APKs afterwards with
 If the fixture cannot load, the ABI check fails and the six dependent
 JNI cases report skips.
 
+The [runtime results](TESTING.md#art-runtime-controls) describe ordinary
+Java and JNI behavior. Repeated calls do not prove JIT compilation, and
+a GC request does not prove object movement. Hook dispatch requires
+separate evidence.
+
 ## Checking the test app
 
 After the matrix installs the app and its test APK, run these eight checks
