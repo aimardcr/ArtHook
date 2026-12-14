@@ -95,6 +95,35 @@ ABI override during an update. If the loaded library differs from the request,
 the matrix reports a failure even when the selected case passes. Use a fresh
 emulator instance for a clean comparison.
 
+## ART runtime controls
+
+Run these controls in a fresh instrumentation process on each device.
+The selector runs 20 cases without initializing ArtHook. It leaves the
+68-case default suite and the 67-case app-only selection unchanged.
+
+```powershell
+.\run-matrix.ps1 -Variant debug -Only art_only
+.\run-matrix.ps1 -Variant release -Only art_only
+```
+
+The 13 managed cases cover repeated and concurrent calls, reflection,
+class initialization and failure, separate class loaders for the same APK,
+constructors and private methods, virtual method handles, interface defaults,
+generic bridges, array copies, exceptions and monitor contention. They include
+the three [Java controls](#checking-the-original-java-methods).
+
+Seven JNI cases use a separate `libartbaseline.so` with no ArtHook dependency.
+They check the loaded ABI and pointer width, primitive argument bits,
+UTF-16 and null strings, a global reference across a GC request, exceptions
+from Java callbacks, native thread attachment and concurrent JNI calls.
+See Android's [JNI guidance](https://developer.android.com/ndk/guides/jni-tips)
+for thread and reference lifetimes.
+
+The runner prints the OS build ID and, on API 30 and later, queries the
+installed ART APEX package and version code. Missing module metadata is
+reported separately from test failures. Use the loaded ABI in the results
+table when comparing 32-bit and 64-bit processes on the same image.
+
 ## Checking the test app
 
 After the matrix installs the app and its test APK, run these eight checks

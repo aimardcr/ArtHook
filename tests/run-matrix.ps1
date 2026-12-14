@@ -111,6 +111,23 @@ function Get-AndroidSystemServerPid {
     }
 }
 
+function Write-ArtRuntimeInfo {
+    param([string]$Serial, [string]$Api)
+    $build = Invoke-Adb $Serial @('shell', 'getprop', 'ro.build.id')
+    $buildId = if ($build.ExitCode -eq 0 -and $build.Output.Trim()) { $build.Output.Trim() } else { 'unknown' }
+    $art = 'not reported'
+    # An OS release alone does not identify the installed ART module.
+    if ($Api -match '^\d+$' -and [int]$Api -ge 30) {
+        $packages = Invoke-Adb $Serial @('shell', 'pm', 'list', 'packages',
+            '--apex-only', '--show-versioncode', 'android.art')
+        if ($packages.ExitCode -eq 0 -and
+            $packages.Output -match '(?m)^package:(com\.(?:google\.)?android\.art)\s+versionCode:(\d+)\s*$') {
+            $art = "$($Matches[1]) versionCode=$($Matches[2])"
+        }
+    }
+    Write-Host "$Serial Android build=$buildId ART=$art"
+}
+
 $component = 'com.ak4ne.arthooktest.test/androidx.test.runner.AndroidJUnitRunner'
 $installArgs = @('install', '-r')
 if ($Abi) { $installArgs += @('--abi', $Abi.ToLowerInvariant()) }
@@ -136,6 +153,7 @@ foreach ($serial in $Serials) {
     if (-not $readyError) {
         $model = (Invoke-Adb $serial @('shell', 'getprop', 'ro.product.model')).Output.Trim()
         $api = (Invoke-Adb $serial @('shell', 'getprop', 'ro.build.version.sdk')).Output.Trim()
+        if ($Only -ceq 'art_only') { Write-ArtRuntimeInfo $serial $api }
         $serverBefore = Get-AndroidSystemServerPid $serial
         $appInstall = Invoke-Adb $serial ($installArgs + $appApk)
     }

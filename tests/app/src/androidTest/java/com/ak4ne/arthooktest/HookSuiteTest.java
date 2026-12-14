@@ -68,6 +68,14 @@ public class HookSuiteTest {
         boolean appOnly = "app_only".equals(only);
 
         TestRunner r = new TestRunner();
+        // A separate process and fixture library keep the ART controls
+        // independent of the app's native initialization and all hook cases.
+        if ("art_only".equals(only)) {
+            ArtRuntimeChecks.register(r);
+            runSelected(r, r.entries(), matrix, true);
+            return;
+        }
+
         MethodKindTests.register(r);
         ModifierTests.register(r);
         ConcurrencyTests.register(r);
@@ -104,9 +112,14 @@ public class HookSuiteTest {
             }
             assertEquals("Unknown test: " + only, 1, selected.size());
         }
+        runSelected(r, selected, matrix, appOnly);
+    }
+
+    private static void runSelected(TestRunner r, List<TestRunner.Entry> selected,
+                                    boolean matrix, boolean announceCases) {
         assertFalse("No compatibility cases selected", selected.isEmpty());
         // A native abort prevents the final summary from reaching the host.
-        TestRunner.Summary s = r.run(selected, null, matrix && appOnly
+        TestRunner.Summary s = r.run(selected, null, matrix && announceCases
                 ? name -> report("ARTHOOK_START " + name) : null);
         if (matrix) {
             report("ARTHOOK_RESULT " + TestEnvironment.describe()
