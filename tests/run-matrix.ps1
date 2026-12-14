@@ -6,6 +6,8 @@ param(
     [string]$Abi,
     [ValidatePattern('^[a-zA-Z0-9_]+$')]
     [string]$Only,
+    [ValidateRange(0, 1800)]
+    [int]$BootWaitSeconds = 120,
     [switch]$SkipBuild
 )
 
@@ -62,6 +64,42 @@ function Invoke-Adb {
     }
 }
 
+function Wait-AndroidRuntime {
+    param([string]$Serial)
+    # A device can appear in adb before PackageManager starts. During a
+    # framework restart the boot property may already be set.
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    do {
+        $boot = Invoke-Adb $Serial @('shell', 'getprop', 'sys.boot_completed')
+        if ($boot.ExitCode -ne 0) { return "ADB unavailable on $Serial. $($boot.Output)" }
+        $pending = 'Android boot'
+        if ($boot.Output.Trim() -eq '1') {
+            $pending = $null
+            foreach ($name in 'package', 'activity') {
+                $check = Invoke-Adb $Serial @('shell', 'service', 'check', $name)
+                # service check returns zero even when the service is missing.
+                if ($check.Output.Trim() -eq "Service ${name}: not found") {
+                    $pending = "Android $name service"
+                    break
+                }
+            }
+            if (-not $pending) { return }
+        }
+        if ($timer.Elapsed.TotalSeconds -ge $BootWaitSeconds) {
+            return "$pending unavailable after $BootWaitSeconds seconds"
+        }
+        Start-Sleep -Seconds 1
+    } while ($true)
+}
+
+function Get-AndroidSystemServerPid {
+    param([string]$Serial)
+    $server = Invoke-Adb $Serial @('shell', 'pidof', 'system_server')
+    if ($server.ExitCode -eq 0 -and $server.Output.Trim() -match '^[0-9]+$') {
+        return $server.Output.Trim()
+    }
+}
+
 $component = 'com.ak4ne.arthooktest.test/androidx.test.runner.AndroidJUnitRunner'
 $installArgs = @('install', '-r')
 if ($Abi) { $installArgs += @('--abi', $Abi.ToLowerInvariant()) }
@@ -76,19 +114,27 @@ $summaryPattern = '(?m)^ARTHOOK_RESULT abi=(\S+) bits=(32|64) pageBytes=(\d+) pa
 $results = @()
 foreach ($serial in $Serials) {
     Write-Host "Testing $Variant on $serial"
+    $readyError = Wait-AndroidRuntime $serial
     $model = (Invoke-Adb $serial @('shell', 'getprop', 'ro.product.model')).Output.Trim()
     $api = (Invoke-Adb $serial @('shell', 'getprop', 'ro.build.version.sdk')).Output.Trim()
     $loadedAbi = $bits = $pageBytes = $passed = $failed = $skipped = $null
 
-    $appInstall = Invoke-Adb $serial ($installArgs + $appApk)
-    $testInstall = if ($appInstall.ExitCode -eq 0 -and
+    $serverBefore = $null
+    $appInstall = $null
+    if (-not $readyError) {
+        $serverBefore = Get-AndroidSystemServerPid $serial
+        $appInstall = Invoke-Adb $serial ($installArgs + $appApk)
+    }
+    $testInstall = if ($null -ne $appInstall -and $appInstall.ExitCode -eq 0 -and
                        $appInstall.Output -match 'Success') {
         Invoke-Adb $serial ($installArgs + $testApk)
     } else { $null }
 
     $result = 'FAIL'
     $detail = ''
-    if ($appInstall.ExitCode -ne 0 -or $appInstall.Output -notmatch 'Success') {
+    if ($readyError) {
+        $detail = $readyError
+    } elseif ($appInstall.ExitCode -ne 0 -or $appInstall.Output -notmatch 'Success') {
         $detail = "app install: $($appInstall.Output)"
     } elseif ($null -eq $testInstall -or $testInstall.ExitCode -ne 0 -or
               $testInstall.Output -notmatch 'Success') {
@@ -125,6 +171,10 @@ foreach ($serial in $Serials) {
         }
     }
 
+    if ($serverBefore -and (Get-AndroidSystemServerPid $serial) -ne $serverBefore) {
+        $result = 'FAIL'
+        $detail = "Android system_server changed or became unavailable during the run. $detail".Trim()
+    }
     $results += [pscustomobject]@{
         Serial = $serial
         Model = $model

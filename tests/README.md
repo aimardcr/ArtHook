@@ -44,6 +44,13 @@ process bitness, page size in bytes and counts for the selected cases. The
 script exits nonzero if any case fails or skips, or if results are missing.
 It does not write a matrix report into the repository.
 
+ADB can list a device while Android is still starting. The matrix waits up
+to 120 seconds for boot completion and the package and activity services.
+Set `-BootWaitSeconds 0` to check once. When ADB exposes the process ID of
+`system_server` before installation, the matrix requires the same process
+to be present when the run ends. A later system restart can still go
+undetected.
+
 Use `-Only` to run one named case. This example selects the 32-bit build on
 an emulator that supports both x86 and x86_64.
 
