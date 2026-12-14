@@ -103,6 +103,26 @@ installed method native while repeatedly switching its JNI function between
 the hook and a typed backup forwarder. It checks that both results remain
 valid during active calls and that the final forwarder returns the original.
 
+### Release warmed caller results
+
+These results cover only `hook_after_jit_warmup` in the release test app.
+Every observed miss returned `8` from the direct call and `1592594996` from
+reflection. The app reported its loaded ABI and process bitness in each run.
+
+| Device or image | API | Loaded ABI | Result |
+|---|---|---|---|
+| Emulator | 26–28 | x86 | Fail |
+| Emulator `QSR1.210820.001` | 29 | x86 and x86_64 | Fail on both |
+| Emulator `RSR1.210722.013.A2` | 30 | x86 | Fail |
+| Emulator `RSR1.210722.013.A2` | 30 | x86_64 | Pass |
+| Emulator | 31–37 | x86_64 | Pass, including 16 KiB pages on API 37 |
+| Moto G Pure | 31 | armeabi-v7a | Pass |
+| 2409FPCC4G | 36 | armeabi-v7a and arm64-v8a | Pass on both |
+
+On API 30, five consecutive runs in each process size reproduced the split.
+A separate boot also passed in 64-bit mode. These observations do not
+establish the compiler path or predict behavior on other builds.
+
 ## Backup
 
 | Test | What it verifies |

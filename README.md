@@ -297,7 +297,10 @@ called the original method and dispatches normally.
   including when ART inlined the target after installation. A fresh bytecode
   probe cannot rule out compiled or inlined callers. In the release test app,
   reflection reaches the installed hook while a warmed direct caller returns
-  the original value on API 26, 27, and 28 emulators.
+  the original value on API 26, 27, and 28 emulators. The [isolated
+  warmed-caller test](tests/TESTING.md#release-warmed-caller-results) also
+  fails on API 29 for both x86 and x86_64 and on API 30 for x86. On that
+  same API 30 image it passes in an x86_64 process.
   Concurrent `Unhook` still requires caller quiescence when the quick-proxy
   probe fails. Unknown OEM builds may return `kNoJniBridge` for non-native
   hooks.
