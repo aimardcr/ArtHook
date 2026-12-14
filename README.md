@@ -277,9 +277,10 @@ called the original method and dispatches normally.
 ## Caveats
 
 - Compatibility is measured per ART build, not guaranteed for every model.
-  The current 68-case suite passed without skips on emulators at every API
-  level from 26 through 37, including an Android 17 x86_64 emulator with
-  16 KiB pages, plus Android 12 ARM32 and Android 16 ARM64 phones.
+  The current 68-case debug suite passed without skips on emulators at every
+  API level from 26 through 37, including an Android 17 x86_64 emulator with
+  16 KiB pages. The release suite passed 68/68 on Android 12 ARM32 and Android
+  16 ARM64 phones.
   Concurrent `Unhook` remains unsafe as described above. Unknown
   OEM builds may return `kNoJniBridge` for non-native hooks.
 - A native method that has never been called or bound with `RegisterNatives`
@@ -308,12 +309,20 @@ called the original method and dispatches normally.
   `kMethodNotFound`. Unknown ART layouts can still differ; verify on the
   target build.
 - [ART's Profile Saver](https://android.googlesource.com/platform/art/+/refs/heads/main/runtime/jit/profile_saver.cc)
-  expects copied interface methods to remain non-native.
-  ArtHook currently marks a copied default native while hooked. Keeping one
-  installed for several seconds aborted the test process on an Android 12
-  ARM32 phone and an Android 17 x86_64 emulator. The short default-method
-  cases in the normal suite do not establish safety for a long-lived hook.
-  The opt-in `long_lived_copied_default` test reproduces this failure.
+  expects copied interface methods to remain non-native. On ART 14 and newer,
+  ArtHook keeps the copied class slot non-native and redirects its quick entry
+  through a class-owned native proxy. The eight-second
+  `long_lived_copied_default` test passes on the Android 12 ARM32 and Android
+  16 ARM64 phones and the Android 17 x86_64 emulator. The Android 12 phone
+  runs an ART 17 module, so ArtHook reads the active ART generation separately
+  from the Android SDK level.
+- On Android 12 and older, a debuggable app can force interpreter dispatch for
+  a copied default method. The native proxy's quick entry is then bypassed.
+  This was observed on the Android 12 ARM32 phone with its ART 17 module;
+  release dispatch on the same phone passes the full suite. ART 13 and older
+  uses the earlier method-kind path, which passed the debug suite on the API
+  26-33 emulators. Avoid copied default hooks on older debuggable apps with a
+  newer ART module until interpreter dispatch is supported for the proxy.
 - Raw non-native backup IDs refer to class-owned method slots. ART visits
   those slots during moving GC. `RefreshBackup()` remains as a validation API
   for installed hooks; callers no longer need it for GC safety. Backup slots

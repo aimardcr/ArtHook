@@ -7,6 +7,12 @@ permit RWX mappings, build with `./gradlew assembleDebug -PforceRxTrampolines=tr
 and run the instrumentation suite. A normal build tests the pooled RWX path
 where the device permits it.
 
+To test release dispatch, build with
+`./gradlew assembleRelease assembleReleaseAndroidTest -ParthookTestRelease=true`.
+The test app signs its release variant with the local debug key so both APKs
+can be installed with `adb install -r`. Run the instrumentation component
+`com.ak4ne.arthooktest.test/androidx.test.runner.AndroidJUnitRunner`.
+
 ## Methods
 
 | Test | What it verifies |
@@ -49,12 +55,11 @@ Java, reflection, JNI virtual, and JNI nonvirtual results while a default
 method is hooked. It helps identify whether ART dispatches through a copied
 vtable method on a given device.
 
-`long_lived_copied_default` is an opt-in destructive diagnostic. It keeps a
-copied interface default hooked for eight seconds. ART's Profile Saver can
-abort the process while that copied method is marked native. This reproduced
-on the Android 12 ARM32 phone and an Android 17 x86_64 emulator with 16 KiB
-pages. Run it only on a disposable process until the
-copied-method hook backend is fixed.
+`long_lived_copied_default` is an opt-in regression gate. It keeps a copied
+interface default hooked for eight seconds, long enough for ART's Profile
+Saver to inspect the method. It passes on the Android 12 ARM32 and Android 16
+ARM64 phones and the Android 17 x86_64 emulator. Use a disposable process
+when testing an unverified ART build.
 
 ## Concurrency
 
