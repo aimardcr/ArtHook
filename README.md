@@ -6,10 +6,10 @@ runtime-derived offsets, **no Frida, no Xposed, no LSPlant, no YAHFA, no
 Pine, no SandHook**. Standard system libraries only (`libc`, `libdl`,
 `liblog`, and ART symbols resolved at runtime).
 
-Designed for Android 8.0 (API 26) and newer without per-version ArtMethod
-offset tables. ART internals vary by device build; non-native hooks require a
-JNI bridge address and can return `kNoJniBridge` when it cannot be
-found. See the test results and limitations below.
+ArtHook targets Android 8.0 (API 26) and newer. Compatibility varies with
+the ART build, process ABI and calling code. Some release builds miss calls
+even after successful initialization. Check the [tested configurations](tests/TESTING.md#app-only-compatibility-results)
+and [caveats](#caveats) before relying on a particular device.
 
 ## What it does
 
@@ -18,9 +18,8 @@ found. See the test results and limitations below.
 - Hand back a callable backup for the original method: a `jmethodID` for a
   Java target or a resolved JNI function pointer for a native target.
 - Serialize hook installation and removal across threads.
-- Survive ART layout changes across Android releases by **discovering**
-  `ArtMethod` field offsets at initialization time rather than hardcoding
-  them.
+- Discover `ArtMethod` field offsets at initialization without per-version
+  offset tables.
 
 ## What it does NOT do
 
@@ -286,24 +285,18 @@ called the original method and dispatches normally.
 
 ## Caveats
 
-- Compatibility depends on the ART build, process ABI and calling code.
-  In the 68-case suite at `8708f95`, debug passed without skips on emulators
-  at API 26, 27, 28, 31, 35, and 37 and on both physical phones. Release
-  passed 68/68 on the Android 12 ARM32 and Android 16 ARM64 phones and the
-  API 31, 35, and 37 emulators. API 26 and 27 x86 release emulators each
-  passed 64/68. API 28 x86 passed 67/68. The 16 KiB test app packaging
-  fix and stricter resource and floating-point checks came after that run.
-  See the [targeted regression results](tests/TESTING.md#targeted-regression-results)
-  for the subsequent 11-case runs.
-  Successful initialization cannot rule out misses from optimized callers.
-  On API 26, 27, and 28 release emulators, reflection reached the installed
-  hook while a warmed direct caller returned the original value. The [isolated
-  warmed-caller test](tests/TESTING.md#release-warmed-caller-results) also
-  fails on API 29 for both x86 and x86_64 and on API 30 for x86. On that
-  same API 30 image it passes in an x86_64 process.
-  Concurrent `Unhook` still requires caller quiescence when the quick-proxy
-  probe fails. Unknown OEM builds may return `kNoJniBridge` for non-native
-  hooks.
+- The [67 app-only checks](tests/TESTING.md#app-only-compatibility-results)
+  passed in debug and release on the Android 12 ARM32 and Android 16 ARM64
+  phones tested. Release missed calls on emulators at API 26–29 and in
+  x86 processes at API 30. On both API 30 images, the same release APK
+  passed all 67 checks in x86_64 processes. Some misses occurred on ordinary
+  method calls without an explicit warm-up loop.
+- **An Android 8.1 x86 release run crashed** in ART's Profile Saver during
+  the concurrent installation test. Three retries completed with four
+  failed checks each. The crash remains unresolved.
+- Concurrent `Unhook` still requires caller quiescence when the quick-proxy
+  probe fails. If the runtime's JNI bridge cannot be found, non-native hooks
+  can return `kNoJniBridge`.
 - A native method that has never been called or bound with `RegisterNatives`
   may still point at ART's lazy JNI lookup stub. That stub is not a callable
   JNI implementation. Requesting a backup for such a method returns

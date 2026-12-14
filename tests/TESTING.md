@@ -13,6 +13,55 @@ The test app signs its release variant with the local debug key so both APKs
 can be installed with `adb install -r`. Run the instrumentation component
 `com.ak4ne.arthooktest.test/androidx.test.runner.AndroidJUnitRunner`.
 
+## App-only compatibility results
+
+The APKs at `1ff3e01` ran with [`-Only app_only`](README.md) on 30 emulator
+instances and two phones. Each run covered 67 cases in one process and
+excluded the separate TLS example. The first run per instance and build
+gave **2,144/2,144 in debug** and **1,950/2,144 in release**, with no skips.
+The five separate runner tests passed on all 32 instances in both builds.
+
+**One additional API 27 x86 release run crashed.** On `OSM1.180201.023`,
+ART's Profile Saver aborted with `SIGABRT` during `concurrent_install_8_threads`.
+The [Android 8.1 check](https://android.googlesource.com/platform/art/+/android-8.1.0_r1/runtime/jit/profile_saver.cc#359)
+expects a zero counter on a native method. The crash log reported 11.
+There was no suite total for that run. Three immediate retries completed
+at 63/67. The cause of the counter change remains unconfirmed.
+
+The table gives release passes out of 67 per process. Ranges include
+repeat runs on the same images. A single build ID can cover both an
+x86-only image and an x86_64 image running a 32-bit app.
+
+| API | Emulator builds | x86 | x86_64 |
+|---|---|---:|---:|
+| 26 | `OSR1.180418.004` | 63 | 63 |
+| 26 | `OSR1.180418.026` | 63–64 | 63–64 |
+| 27 | `OSM1.180201.023` | 63, also one crash | 63 |
+| 28 | `PSR1.180720.012`, `PSR1.180720.122` | 66 | 66 |
+| 29 | `QSR1.210820.001`, `QSR1.211112.011` | 40–42 | 40–42 |
+| 30 | `RSR1.210722.013.A2`, `RSR1.240422.006` | 40 | 67 |
+| 31–32 | `SE1A.220826.006.A1`, `SE1B.240122.005` | Untested | 67 |
+| 33–34 | `TE1A.240213.009`, `UE1A.230829.050` | Untested | 67 |
+| 35 | `AE3A.240806.043` with 4 KiB and 16 KiB pages | Untested | 67 |
+| 36 | `BE2A.250530.026.D1` (4 KiB), `BE2A.250530.026.F3` (16 KiB) | Untested | 67 |
+| 37 | `CP41.260831.015`, 16 KiB pages | Untested | 67 |
+
+Both phones passed 67/67 in release on 4 KiB pages. The Moto G Pure ran
+API 31 with `armeabi-v7a`. The 2409FPCC4G ran API 36 with `arm64-v8a`.
+
+On API 26 and 27, both warm-up cases and both concurrent caller checks
+failed individually on the dual-ABI images. On API 28 only
+`hook_after_jit_warmup` failed.
+
+On API 29 and 30, 27 distinct cases failed in at least one release run.
+Running each in a fresh process reproduced the same 20 failures on both
+API 29 builds in both process sizes and on both API 30 builds in x86.
+All 27 passed in x86_64 on API 30. Even `instance_int_arg`, which has no
+warm-up loop, returned the original `11` on the affected configurations.
+The package manager reported `speed-profile` throughout. This
+[profile-dependent compiler setting](https://android.googlesource.com/platform/art/+/android-10.0.0_r1/runtime/compiler_filter.h)
+does not identify which calls ART compiled or inlined.
+
 ## Methods
 
 | Test | What it verifies |
@@ -75,8 +124,10 @@ when testing an unverified ART build.
 | `jit_warmup_during_hook_install` | A second thread repeatedly invokes a method during JIT warmup while the hook is installed. The thread exits before unhook, avoiding ART's known in-flight JNI dispatch path. |
 | `unhook_after_caller_quiesces` | Warm a caller while hooked, wait for it to exit, unhook, then run the same caller code again and verify the original result. Cleanup also unhooks after an assertion failure so later cases report their own results. |
 
-In the full suite at `8708f95`, the API 26 and 27 release emulators each
-passed 64/68 and failed
+In the earlier 68-case suite at `8708f95`, debug passed on both phones
+and the API 26, 27, 28, 31, 35 and 37 emulators. Release passed on the
+phones and the API 31, 35 and 37 emulators. The API 26 and 27 release
+emulators each passed 64/68 and failed
 `concurrent_invoke_8x10000`, `unhook_after_caller_quiesces`, and both lifecycle
 JIT cases. The API 28 release emulator passed 67/68 and failed
 `hook_after_jit_warmup`.
