@@ -75,11 +75,20 @@ when testing an unverified ART build.
 | `jit_warmup_during_hook_install` | A second thread repeatedly invokes a method during JIT warmup while the hook is installed. The thread exits before unhook, avoiding ART's known in-flight JNI dispatch path. |
 | `unhook_after_caller_quiesces` | Warm a caller while hooked, wait for it to exit, unhook, then run the same caller code again and verify the original result. Cleanup also unhooks after an assertion failure so later cases report their own results. |
 
-The API 26 and 27 release emulators each pass 64/68 and fail
+In the full suite at `8708f95`, the API 26 and 27 release emulators each
+passed 64/68 and failed
 `concurrent_invoke_8x10000`, `unhook_after_caller_quiesces`, and both lifecycle
-JIT cases. Oreo's JIT can inline the target despite its non-compilable flag.
-The API 28 release emulator passes 67/68 and fails `hook_after_jit_warmup`.
-A known compatibility gap is still a failed interception.
+JIT cases. The API 28 release emulator passed 67/68 and failed
+`hook_after_jit_warmup`.
+
+In the [Android 8.0](https://android.googlesource.com/platform/art/+/android-8.0.0_r4/compiler/optimizing/inliner.cc)
+and [8.1](https://android.googlesource.com/platform/art/+/android-8.1.0_r1/compiler/optimizing/inliner.cc)
+optimizing compilers, the inliner logs a failed `IsCompilable()` check
+and continues evaluating the candidate. The corresponding check in
+[Android 9](https://android.googlesource.com/platform/art/+/android-9.0.0_r1/compiler/optimizing/inliner.cc)
+returns immediately. This source difference alone cannot establish whether
+ART inlined a particular call on a device.
+
 In both the full release suite and the isolated `hook_after_jit_warmup` case
 on API 26, 27, and 28, reflection reaches the installed hook while the
 warmed direct caller returns the original. The test warms and checks the
@@ -122,6 +131,22 @@ reflection. The app reported its loaded ABI and process bitness in each run.
 On API 30, five consecutive runs in each process size reproduced the split.
 A separate boot also passed in 64-bit mode. These observations do not
 establish the compiler path or predict behavior on other builds.
+
+### Targeted regression results
+
+At `7580456`, each of nine instances ran 11 cases in separate processes per
+build variant. These were the initialization diagnostic, all four resource
+checks (including `backup_holder_growth`), `arg_float`, `arg_double`,
+`long_double_int_args`, `double_return_many_doubles` and both warm-up cases.
+Debug passed 99/99 and release passed 94/99. There were no skips.
+
+| Target | Instances | Release per instance | Missed cases |
+|---|---:|---:|---|
+| API 26 and 27 x86 | 2 | 9/11 | Both warm-up cases |
+| API 28 x86 | 1 | 10/11 | `hook_after_jit_warmup` |
+| API 31 and 35 x86_64 | 2 | 11/11 | None |
+| API 37 x86_64 with 16 KiB pages | 2 | 11/11 | None |
+| Moto G Pure API 31 and 2409FPCC4G API 36 | 2 | 11/11 | None |
 
 ## Backup
 

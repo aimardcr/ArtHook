@@ -27,8 +27,8 @@ found. See the test results and limitations below.
 - Inject the `.so` into another process. You're expected to have already
   done that (zygisk, ptrace, or whatever else); ArtHook just provides the
   hooking primitive once you're inside.
-- Restore methods that have been **inlined** into hot AOT-compiled callers.
-  Those callers are not deoptimized, they keep running the inlined copy.
+- Reliably intercept calls already **inlined** into JIT- or AOT-compiled
+  callers. Those callers can keep running the inlined copy.
 - Provide a scripting layer, argument-logger, or libffi-based generic
   dispatch. Your replacement function must match the original's ABI.
 
@@ -286,18 +286,18 @@ called the original method and dispatches normally.
 
 ## Caveats
 
-- Compatibility is measured per ART build, not guaranteed for every model.
-  The current 68-case debug suite passes without skips on emulators at API
-  26, 27, 28, 31, 35, and 37, including an Android 17 x86_64 emulator with
-  16 KiB pages, and on both physical phones. The current release suite passes
-  68/68 on the Android 12 ARM32 and Android 16 ARM64 phones and
-  API 31, 35, and 37 emulators. API 26 and 27 x86 release emulators each pass
-  64/68 and fail four cases involving compiled callers. API 28 x86 passes
-  67/68 and fails one caller warmup case. These misses are reported as FAIL,
-  including when ART inlined the target after installation. A fresh bytecode
-  probe cannot rule out compiled or inlined callers. In the release test app,
-  reflection reaches the installed hook while a warmed direct caller returns
-  the original value on API 26, 27, and 28 emulators. The [isolated
+- Compatibility depends on the ART build, process ABI and calling code.
+  In the 68-case suite at `8708f95`, debug passed without skips on emulators
+  at API 26, 27, 28, 31, 35, and 37 and on both physical phones. Release
+  passed 68/68 on the Android 12 ARM32 and Android 16 ARM64 phones and the
+  API 31, 35, and 37 emulators. API 26 and 27 x86 release emulators each
+  passed 64/68. API 28 x86 passed 67/68. The 16 KiB test app packaging
+  fix and stricter resource and floating-point checks came after that run.
+  See the [targeted regression results](tests/TESTING.md#targeted-regression-results)
+  for the subsequent 11-case runs.
+  Successful initialization cannot rule out misses from optimized callers.
+  On API 26, 27, and 28 release emulators, reflection reached the installed
+  hook while a warmed direct caller returned the original value. The [isolated
   warmed-caller test](tests/TESTING.md#release-warmed-caller-results) also
   fails on API 29 for both x86 and x86_64 and on API 30 for x86. On that
   same API 30 image it passes in an x86_64 process.
