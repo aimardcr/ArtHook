@@ -4,7 +4,10 @@ package com.ak4ne.arthooktest.testkit;
 // the native side to a target {class, name, signature} and replacement.
 // installHook / uninstallHook return arthook::Status as int (0 = kOk).
 public final class NativeBridge {
-    static { System.loadLibrary("arthooktest"); }
+    static {
+        System.loadLibrary("arthooktest");
+        TestEnvironment.abi = nativeAbi();
+    }
     private NativeBridge() {}
 
     public static native int    installHook(String testKey);
@@ -43,7 +46,8 @@ public final class NativeBridge {
     public static native String defaultDispatchPaths(Object thiz);
 
     // Diagnostics.
-    public static native String layoutInfo();
+    private static native String nativeAbi();
+    public static native boolean isInitialized();
     public static native long   processRssKb();
     public static native int    openFdCount();
     public static native int    trampolinePagesInUse();

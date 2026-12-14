@@ -1,5 +1,5 @@
 // Test app entry point: arthook initialization, registered-native targets,
-// diagnostic helpers (layout info, RSS, fd count).
+// diagnostic helpers (ABI, initialization, RSS, fd count).
 
 #include <android/log.h>
 #include <jni.h>
@@ -54,10 +54,14 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_Targets_nativeLazyAdd(
     return a + b;
 }
 
-JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_layoutInfo(JNIEnv* env,
-                                                                                     jclass) {
-    return env->NewStringUTF(arthook::IsInitialized() ? "arthook initialized"
-                                                       : "arthook NOT initialized");
+JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_nativeAbi(JNIEnv* env,
+                                                                                   jclass) {
+    return env->NewStringUTF(ARTHOOK_TEST_ABI);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_isInitialized(
+    JNIEnv*, jclass) {
+    return arthook::IsInitialized() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jlong JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_processRssKb(JNIEnv*,

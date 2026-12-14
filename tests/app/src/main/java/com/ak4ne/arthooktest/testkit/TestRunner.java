@@ -4,6 +4,7 @@ import android.util.Log;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -148,8 +149,8 @@ public final class TestRunner {
     }
 
     private void logSummary(Summary s) {
-        Log.i(logTag, String.format("SUMMARY pass=%d fail=%d skip=%d total=%d",
-                                 s.pass, s.fail, s.skip, s.total()));
+        Log.i(logTag, String.format(Locale.ROOT, "SUMMARY pass=%d fail=%d skip=%d total=%d",
+                s.pass, s.fail, s.skip, s.total()));
         for (TestResult r : s.results) {
             if (r.status == TestResult.Status.FAIL || r.status == TestResult.Status.TIMEOUT)
                 Log.i(logTag, String.format("%s test=%s reason=\"%s\"",

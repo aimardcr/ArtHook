@@ -35,8 +35,20 @@ To run the headless suite on every connected device from Windows:
     .\run-matrix.ps1 -Variant release
 
 Pass `-Serials emulator-5554,emulator-5562` to select devices or `-SkipBuild`
-to reuse existing APKs. The script prints a device table and exits nonzero if
-any suite fails or skips. It does not write a matrix report into the repository.
+to reuse existing APKs. The table includes the ABI of the loaded test library,
+process bitness, page size in bytes and counts for the selected cases. The
+script exits nonzero if any case fails or skips, or if results are missing.
+It does not write a matrix report into the repository.
+
+Use `-Only` to run one named case. This example selects the 32-bit build on
+an emulator that supports both x86 and x86_64.
+
+    .\run-matrix.ps1 -Serials emulator-5568 -Abi x86 -Only print_layout_and_device
+
+`-Abi` requests an ABI when installing both APKs. Android can retain a prior
+ABI override during an update. If the loaded library differs from the request,
+the matrix reports a failure even when the selected case passes. Use a fresh
+emulator instance for a clean comparison.
 
 ## Categories
 
@@ -50,7 +62,7 @@ any suite fails or skips. It does not write a matrix report into the repository.
 | Lifecycle   | Hook uncalled method, hook after JIT warm-up, JIT-warm a caller after hook |
 | Failure     | Bogus class/method/signature, null replacement, Initialize twice, hook abstract |
 | Resources   | fd leak check, trampoline page accounting, RSS growth bound |
-| Diagnostics | Discovered layout + device fingerprint (prints to logcat) |
+| Diagnostics | Initialization status, loaded ABI, process bitness, page size and device fingerprint |
 
 ## Interpreting results
 

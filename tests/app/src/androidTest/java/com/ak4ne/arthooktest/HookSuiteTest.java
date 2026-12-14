@@ -1,8 +1,12 @@
 package com.ak4ne.arthooktest;
 
+import android.app.Instrumentation;
+import android.os.Bundle;
+
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import com.ak4ne.arthooktest.testkit.TestEnvironment;
 import com.ak4ne.arthooktest.testkit.TestResult;
 import com.ak4ne.arthooktest.testkit.TestRunner;
 import com.ak4ne.arthooktest.tests.ArgTests;
@@ -23,10 +27,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 
 /** Headless driver for the full suite; a missed hook is a failure even when known. */
 @RunWith(AndroidJUnit4.class)
 public class HookSuiteTest {
+    private static final int STATUS_IN_PROGRESS = 2;
+
     @Test
     public void runArtHookSuite() {
         TestRunner r = new TestRunner();
@@ -43,7 +50,8 @@ public class HookSuiteTest {
         DiagnosticTests.register(r);
 
         List<TestRunner.Entry> selected = r.entries();
-        String only = InstrumentationRegistry.getArguments().getString("only");
+        Bundle args = InstrumentationRegistry.getArguments();
+        String only = args.getString("only");
         if ("unhook_during_active_caller".equals(only) ||
             "native_passthrough_during_active_caller".equals(only)) {
             ConcurrencyTests.registerActiveUnhookStress(r);
@@ -64,7 +72,16 @@ public class HookSuiteTest {
             }
             assertEquals("Unknown test: " + only, 1, selected.size());
         }
+        assertFalse("No compatibility cases selected", selected.isEmpty());
         TestRunner.Summary s = r.run(selected, null);
+        if ("true".equals(args.getString("matrix"))) {
+            Bundle status = new Bundle();
+            status.putString(Instrumentation.REPORT_KEY_STREAMRESULT,
+                    "\nARTHOOK_RESULT " + TestEnvironment.describe()
+                    + " pass=" + s.pass + " fail=" + s.fail + " skip=" + s.skip
+                    + " total=" + s.total() + "\n");
+            InstrumentationRegistry.getInstrumentation().sendStatus(STATUS_IN_PROGRESS, status);
+        }
 
         // Embed each failure and skip reason in the assertion message.
         StringBuilder sb = new StringBuilder(
@@ -80,6 +97,7 @@ public class HookSuiteTest {
                 sb.append("\n  SKIP ").append(t.category).append('/').append(t.name)
                   .append(": ").append(t.reason);
         }
+        assertEquals("Missing test results", selected.size(), s.total());
         assertEquals(sb.toString(), 0, s.fail + s.skip);
     }
 }

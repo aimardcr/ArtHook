@@ -171,7 +171,14 @@ object/null/large-string/array shapes.
 
 | Test | What it verifies |
 |---|---|
-| `print_layout_and_device` | Always PASSes. Prints `Build.MANUFACTURER`, `MODEL`, `FINGERPRINT`, API level, supported ABIs, and the layout info string (which echoes whether arthook initialized) to logcat. Attach this output to any bug report. |
+| `print_layout_and_device` | Checks that ArtHook initialized and the process reports a positive page size. Logs the device fingerprint, model, API level, supported ABIs, loaded library ABI, process bitness and page size. |
+
+Pass `-e matrix true` to the instrumentation driver to include an
+`ARTHOOK_RESULT` line in the output of `am instrument -w`. This reports
+the ABI compiled into the loaded test library, the current process bitness,
+the runtime page size in bytes and per-run case counts. A device can support
+multiple ABIs, so the first entry in `Build.SUPPORTED_ABIS` can differ from
+the library selected for this install.
 
 ## SKIP semantics
 

@@ -12,6 +12,8 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         native-lib.cpp
         test_hooks.cpp)
 
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ARTHOOK_TEST_ABI="${ANDROID_ABI}")
+
 # APK zip alignment and the ELF load segments are checked independently.
 # NDK r27 still defaults to 4 KiB when linking the test app's shared library.
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
