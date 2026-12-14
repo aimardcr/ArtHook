@@ -115,6 +115,22 @@ adb -s emulator-5554 shell am instrument -w -e class $classes $runner
 and theme contrast. These checks run separately from the 67 app-only cases
 and do not establish device compatibility on their own.
 
+### Checking the original Java methods
+
+Run the following command separately on the same installation. A fresh
+instrumentation process lets the three controls exercise the Java methods
+without initializing the native library.
+
+```powershell
+$runner = 'com.ak4ne.arthooktest.test/androidx.test.runner.AndroidJUnitRunner'
+$baseline = 'com.ak4ne.arthooktest.JavaBaselineTest'
+adb -s emulator-5554 shell am instrument -w -e class $baseline $runner
+```
+
+`OK (3 tests)` covers direct and reflective calls before and after repeated
+use, mixed arguments and concurrent calls. A passing baseline leaves any
+failures in the app-only suite unresolved.
+
 ## Categories
 
 | Category    | Focus |
