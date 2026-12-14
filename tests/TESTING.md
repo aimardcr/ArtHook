@@ -84,6 +84,13 @@ In both the full release suite and the isolated `hook_after_jit_warmup` case
 on API 26, 27, and 28, reflection reaches the installed hook while the
 warmed direct caller returns the original. The test warms and checks the
 same caller, so it reproduces without depending on earlier suite cases.
+On the API 26 and 27 x86 release emulators, the isolated case still failed
+after forcing the owned test package through Android's `verify` and `speed`
+[package compilation filters](https://android.googlesource.com/platform/frameworks/base/+/android-8.0.0_r4/services/core/java/com/android/server/pm/PackageManagerShellCommand.java).
+Reflection returned the hook value and the direct caller returned `8` in
+both modes. The test package was freshly reinstalled afterward. Neither
+filter made this case pass on those images; the result alone does not identify
+which compiled path caused the miss.
 
 The opt-in `unhook_during_active_caller` stress case is excluded from normal
 runs. It passed on both physical phones and selected emulators when ART's
