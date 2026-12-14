@@ -75,7 +75,9 @@ function Wait-AndroidRuntime {
         $pending = 'Android boot'
         if ($boot.Output.Trim() -eq '1') {
             $pending = $null
-            foreach ($name in 'package', 'activity') {
+            # Package and activity can both respond before the settings
+            # provider is usable. SystemServer publishes window afterwards.
+            foreach ($name in 'package', 'activity', 'window') {
                 $check = Invoke-Adb $Serial @('shell', 'service', 'check', $name)
                 # A missing service also returns zero. Require the positive
                 # response on its own line since adb can add diagnostics.
