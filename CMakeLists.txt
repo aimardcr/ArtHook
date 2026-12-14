@@ -44,6 +44,9 @@ endif()
 add_library(arthook STATIC ${ARTHOOK_COMMON_SOURCES} ${ARTHOOK_TRAMP_SRC})
 add_library(arthook::arthook ALIAS arthook)
 
+# Hooked.h uses C++17 features in templates compiled by the consuming target.
+target_compile_features(arthook PUBLIC cxx_std_17)
+
 target_include_directories(arthook
     PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src

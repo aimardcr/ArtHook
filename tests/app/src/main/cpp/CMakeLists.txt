@@ -12,6 +12,7 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         native-lib.cpp
         test_hooks.cpp)
 
+set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ARTHOOK_TEST_ABI="${ANDROID_ABI}")
 
 # APK zip alignment and the ELF load segments are checked independently.
