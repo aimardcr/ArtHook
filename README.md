@@ -306,6 +306,13 @@ called the original method and dispatches normally.
   If the copied method cannot be validated, `Hook()` returns
   `kMethodNotFound`. Unknown ART layouts can still differ; verify on the
   target build.
+- [ART's Profile Saver](https://android.googlesource.com/platform/art/+/refs/heads/main/runtime/jit/profile_saver.cc)
+  expects copied interface methods to remain non-native.
+  ArtHook currently marks a copied default native while hooked. Keeping one
+  installed for several seconds aborted the test process on an Android 12
+  ARM32 phone. The short default-method cases in the normal suite do not
+  establish safety for a long-lived hook. The opt-in
+  `long_lived_copied_default` test reproduces this failure.
 - Raw non-native backup IDs refer to class-owned method slots. ART visits
   those slots during moving GC. `RefreshBackup()` remains as a validation API
   for installed hooks; callers no longer need it for GC safety. Backup slots

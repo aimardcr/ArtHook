@@ -54,6 +54,8 @@ public class HookSuiteTest {
         if ("typed_backup_during_gc".equals(only)) BackupTests.registerTypedGcStress(r);
         if ("interface_default_dispatch_paths".equals(only))
             ModifierTests.registerDefaultDispatchDiagnostics(r);
+        if ("long_lived_copied_default".equals(only))
+            ModifierTests.registerLongLivedCopiedDiagnostic(r);
         if ("backup_holder_growth".equals(only)) ResourceTests.registerHolderGrowth(r);
         if (only != null && !only.isEmpty()) {
             selected = new ArrayList<>();

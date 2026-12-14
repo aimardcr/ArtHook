@@ -188,6 +188,20 @@ public final class ModifierTests {
         });
     }
 
+    public static void registerLongLivedCopiedDiagnostic(TestRunner r) {
+        r.add(CAT, "long_lived_copied_default", 20_000, () -> {
+            Targets.UsesMultipleDefaults target = new Targets.UsesMultipleDefaults();
+            NativeBridge.installOrSkip("interface_default_multiple");
+            try {
+                Assert.expectEq(Targets.SENTINEL_STRING, target.secondDefault());
+                Thread.sleep(8_000);
+                Assert.expectEq(Targets.SENTINEL_STRING, target.secondDefault());
+            } finally {
+                NativeBridge.uninstallHook("interface_default_multiple");
+            }
+        });
+    }
+
     public static void registerDefaultDispatchDiagnostics(TestRunner r) {
         r.add(CAT, "interface_default_dispatch_paths", () -> {
             Targets.UsesDefault target = new Targets.UsesDefault();
