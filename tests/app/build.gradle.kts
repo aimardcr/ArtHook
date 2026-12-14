@@ -3,6 +3,8 @@ plugins {
 }
 
 android {
+    testBuildType = if (providers.gradleProperty("arthookTestRelease").orNull == "true")
+        "release" else "debug"
     namespace = "com.ak4ne.arthooktest"
     compileSdk {
         version = release(36)
@@ -29,6 +31,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -114,7 +114,11 @@ public final class ArgTests {
             String big = sb.toString();
             NativeBridge.installOrSkip("measure_string");
             try {
-                t.measureString(big);
+                // Reflection avoids a release AOT call site that has already
+                // inlined this trivial method before the hook is installed.
+                Object result = Targets.class.getDeclaredMethod("measureString", String.class)
+                        .invoke(t, big);
+                Assert.expectEq(0, ((Integer) result).intValue(), "hooked return value");
                 Assert.expectEq(1024 * 1024, NativeBridge.lastStringLength("measure_string"),
                                 "1MB string length");
             } finally { NativeBridge.uninstallHook("measure_string"); }
