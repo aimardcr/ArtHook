@@ -63,6 +63,9 @@ struct BackupPool {
 std::atomic<bool> g_initialized{false};
 std::mutex g_init_mutex;
 thread_local bool g_self_test_active = false;
+thread_local bool g_proxy_probe_active = false;
+std::atomic<bool> g_proxy_probe_complete{false};
+std::atomic<bool> g_proxy_supported{false};
 std::mutex g_mutex;
 uint64_t g_generation = 0;  // protected by g_mutex
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
@@ -287,14 +290,17 @@ Status InstallHookLocked(
     // All JNI calls and allocations happen before suspending mutator threads.
     const bool needs_backup = (GetAccessFlags(target) & kAccNative) == 0;
     // ART 14+ ProfileSaver asserts that class-owned copied methods remain
-    // non-native. Older ART uses the normal native dispatch path, which also
-    // reaches interpreter calls on Android 8-12.
-    const bool copied_default = needs_backup && (GetAccessFlags(target) & kAccDefault) &&
-                                art_generation >= 34;
+    // non-native. Probe both JNI and bytecode dispatch before choosing the
+    // quick-proxy path on any ART generation.
+    const bool copied_default = (GetAccessFlags(target) & kAccDefault) != 0;
+    const bool use_quick_proxy = needs_backup &&
+                                 (g_proxy_probe_active || g_proxy_supported.load());
+    if (needs_backup && copied_default && art_generation >= 34 && !use_quick_proxy)
+        return Status::kUnsupportedTarget;
     if (needs_backup) {
         e.backup_storage = AllocateTrackedBackup(env);
         if (!e.backup_storage) return Status::kOutOfMemory;
-        if (copied_default) {
+        if (use_quick_proxy) {
             e.quick_proxy = AllocateTrackedBackup(env);
             if (!e.quick_proxy) return Status::kOutOfMemory;
         }
@@ -357,14 +363,19 @@ Status InstallHookLocked(
                     CopyArtMethod(e.quick_proxy, target);
                     // The proxy is a class-owned native method slot. Do not
                     // give it the copied/default flags from the target.
-                    uint32_t proxy_flags = (e.original_flags & 0xffffu) &
-                                           ~(kAccAbstract | kAccInterface);
+                    uint32_t proxy_flags = (e.original_flags & 0xffffu) |
+                                           (e.original_flags & kAccDeclaredSynchronized);
+                    proxy_flags &= ~(kAccAbstract | kAccInterface);
                     SetAccessFlags(e.quick_proxy, proxy_flags | kAccNative | dont_compile);
                     SetEntryPointFromJni(e.quick_proxy, e.trampoline.entry);
                     SetEntryPointFromQuickCompiledCode(e.quick_proxy,
                                                        Layout().jni_bridge_quick_entry);
                     SetEntryPointFromQuickCompiledCode(target, e.quick_redirect.entry);
-                    SetAccessFlags(target, e.original_flags | dont_compile);
+                    // Precompiled methods remain IsCompilable() even with
+                    // kAccCompileDontBother set, so clear that flag to keep
+                    // newly JIT-compiled callers from inlining the original.
+                    SetAccessFlags(target, (e.original_flags & ~kAccPreCompiled) |
+                                               dont_compile);
                 } else {
                     uint32_t flags = e.original_flags & ~kAccHookClearMask;
                     // ART 10-12 caches interpreter dispatch here. ART 13
@@ -476,6 +487,18 @@ Status HookEngine::Initialize(JNIEnv* env, bool verify) {
     if (!g_initialized) {
         std::lock_guard<std::mutex> lk(g_mutex);
         if (!DiscoverLayout(env)) return Status::kLayoutDiscoveryFailed;
+    }
+    if (!g_proxy_probe_complete.load()) {
+        const bool prior_self_test = g_self_test_active;
+        g_self_test_active = true;
+        g_proxy_probe_active = true;
+        const bool supported = RunJavaDispatchSelfTest(env);
+        g_proxy_probe_active = false;
+        g_self_test_active = prior_self_test;
+        LOGI("quick proxy dispatch %s on this ART process",
+             supported ? "verified" : "unavailable");
+        g_proxy_supported = supported;
+        g_proxy_probe_complete = true;
     }
     // Run every requested verification, including one requested after an
     // earlier unverified Initialize(). Do not publish a first initialization

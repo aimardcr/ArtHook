@@ -29,8 +29,9 @@ enum class Status {
     kUnsupportedTarget,  // the target cannot be identified by this API
 };
 
-// Discovers the ArtMethod layout. Call once per process before any Hook().
-// Idempotent. With `verify`, also confirms hooking works on this device by
+// Discovers the ArtMethod layout and probes Java bytecode dispatch to select
+// a safe hook backend. Call once per process before any Hook(). Idempotent.
+// With `verify`, also confirms hooking works on this device by
 // hooking private native and Java probes, returning kInternalError if either
 // fails. A first verified initialization is not published until the
 // self-test passes; later verified calls rerun the test.
@@ -126,10 +127,10 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
 // the needed libart symbol is stripped.
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 
-// Restore the original. Backup storage remains valid. For a non-native target,
-// an in-flight invocation may
-// retain the JNI path after restoration and crash. Quiesce all callers before
-// unhooking; see README.md's Threading section.
+// Restore the original. Backup storage remains valid. On ART builds where the
+// quick-proxy backend is unavailable, a non-native in-flight call may retain
+// the JNI path after restoration and crash. Quiesce callers before unhooking
+// on those builds; see README.md's Threading section.
 Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 Status Unhook(JNIEnv* env, const char* class_name, const char* name, const char* signature);
 

@@ -38,8 +38,8 @@ jint SelfTestJavaHook(JNIEnv*, jclass) {
     return kJavaHookMagic;
 }
 
-bool RunJavaSelfTest(JNIEnv* env) {
-    jclass cls = Probe::LoadJavaClass(env);
+bool RunJavaSelfTest(JNIEnv* env, bool capability_probe) {
+    jclass cls = Probe::LoadJavaCallerClass(env);
     if (!cls) {
         LOGE("SelfTest: could not load Java probe class");
         return false;
@@ -50,6 +50,13 @@ bool RunJavaSelfTest(JNIEnv* env) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         env->DeleteLocalRef(cls);
         LOGE("SelfTest: could not resolve Java probe method");
+        return false;
+    }
+    jmethodID caller = env->GetStaticMethodID(cls, Probe::CallerMethodName(), "()I");
+    if (!caller || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        LOGE("SelfTest: could not resolve Java probe caller");
         return false;
     }
 
@@ -73,7 +80,12 @@ bool RunJavaSelfTest(JNIEnv* env) {
 
     g_java_hook_ran = false;
     jint hooked = env->CallStaticIntMethod(cls, mid);
-    bool hook_ok = !env->ExceptionCheck() && hooked == kJavaHookMagic && g_java_hook_ran.load();
+    bool jni_hook_ok = !env->ExceptionCheck() && hooked == kJavaHookMagic && g_java_hook_ran.load();
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    g_java_hook_ran = false;
+    jint via_java = env->CallStaticIntMethod(cls, caller);
+    bool java_hook_ok = !env->ExceptionCheck() && via_java == kJavaHookMagic &&
+                        g_java_hook_ran.load();
     if (env->ExceptionCheck()) env->ExceptionClear();
 
     bool backup_ok = false;
@@ -87,7 +99,7 @@ bool RunJavaSelfTest(JNIEnv* env) {
     Status unhook_status = Unhook(env, cls, name, "()I");
     bool restored = false;
     if (unhook_status == Status::kOk) {
-        jint after = env->CallStaticIntMethod(cls, mid);
+        jint after = env->CallStaticIntMethod(cls, caller);
         restored = !env->ExceptionCheck() && after == kJavaOrigMagic;
         if (env->ExceptionCheck()) env->ExceptionClear();
     } else {
@@ -95,14 +107,24 @@ bool RunJavaSelfTest(JNIEnv* env) {
     }
     env->DeleteLocalRef(cls);
 
-    bool passed = hook_ok && backup_ok && restored;
-    if (passed) LOGI("SelfTest: Java dispatch verified on this device");
-    else LOGE("SelfTest: Java dispatch failed: hook=%d value=%d fired=%d backup=%d restore=%d",
-              hook_ok, hooked, g_java_hook_ran.load(), backup_ok, restored);
+    bool passed = jni_hook_ok && java_hook_ok && backup_ok && restored;
+    if (passed) {
+        LOGI("SelfTest: Java dispatch verified on this device");
+    } else if (capability_probe) {
+        LOGI("quick proxy probe: jni=%d java=%d value=%d backup=%d restore=%d",
+             jni_hook_ok, java_hook_ok, via_java, backup_ok, restored);
+    } else {
+        LOGE("SelfTest: Java dispatch failed: jni=%d java=%d value=%d backup=%d restore=%d",
+             jni_hook_ok, java_hook_ok, via_java, backup_ok, restored);
+    }
     return passed;
 }
 
 }  // namespace
+
+bool RunJavaDispatchSelfTest(JNIEnv* env) {
+    return RunJavaSelfTest(env, true);
+}
 
 bool RunSelfTest(JNIEnv* env) {
     if (!env) return false;
@@ -161,7 +183,7 @@ bool RunSelfTest(JNIEnv* env) {
     }
 
     env->DeleteLocalRef(cls);
-    return result && RunJavaSelfTest(env);
+    return result && RunJavaSelfTest(env, false);
 }
 
 }  // namespace arthook

@@ -13,6 +13,10 @@ namespace arthook {
 // device. Returns true on success. Not part of the public API.
 bool RunSelfTest(JNIEnv* env);
 
+// Exercise a fresh Java method through the currently selected dispatch
+// backend, including backup and restoration.
+bool RunJavaDispatchSelfTest(JNIEnv* env);
+
 }  // namespace arthook
 
 #endif  // ARTHOOK_HOOK_SELFTEST_H_
