@@ -15,6 +15,7 @@
 #include <sys/system_properties.h>
 
 #include <atomic>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
@@ -70,6 +71,10 @@ std::mutex g_mutex;
 uint64_t g_generation = 0;  // protected by g_mutex
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
 std::vector<BackupPool> g_backup_pools;
+// A failed install never publishes its reserved method slots. The install
+// mutex serializes reservations, and each attempt reserves at most two.
+std::array<ArtMethodPtr, 2> g_unused_backup_slots{};
+unsigned g_unused_backup_count = 0;
 // Backup ArtMethods survive Unhook, including probes from private classloaders.
 // Keep their declaring classes alive for the same lifetime.
 std::vector<jclass> g_retained_backup_classes;
@@ -97,6 +102,9 @@ ArtMethodPtr ResolveInstalledTarget(JNIEnv* env, jclass clazz, const char* name,
 }
 
 ArtMethodPtr AllocateTrackedBackup(JNIEnv* env) {
+    if (g_unused_backup_count != 0) {
+        return g_unused_backup_slots[--g_unused_backup_count];
+    }
     if (g_backup_pools.empty() ||
         g_backup_pools.back().next == Probe::kBackupPoolSize) {
         jclass holder = Probe::LoadBackupPoolClass(env);
@@ -125,6 +133,27 @@ ArtMethodPtr AllocateTrackedBackup(JNIEnv* env) {
     BackupPool& pool = g_backup_pools.back();
     return pool.slots[pool.next++];
 }
+
+class ScopedBackupReservations {
+public:
+    explicit ScopedBackupReservations(HookEntry* entry) : entry_(entry) {}
+    ~ScopedBackupReservations() {
+        if (committed_) return;
+        if (entry_->quick_proxy) {
+            g_unused_backup_slots[g_unused_backup_count++] = entry_->quick_proxy;
+        }
+        if (entry_->backup_storage) {
+            g_unused_backup_slots[g_unused_backup_count++] = entry_->backup_storage;
+        }
+    }
+    void Commit() { committed_ = true; }
+    ScopedBackupReservations(const ScopedBackupReservations&) = delete;
+    ScopedBackupReservations& operator=(const ScopedBackupReservations&) = delete;
+
+private:
+    HookEntry* entry_;
+    bool committed_ = false;
+};
 
 bool ReadyForHook() {
     return g_initialized.load() || g_self_test_active;
@@ -274,6 +303,7 @@ Status InstallHookLocked(
     if (!jit_pause.active()) return Status::kJitSuspendUnavailable;
 
     HookEntry e;
+    ScopedBackupReservations backup_reservations(&e);
     e.target = target;
     if (name) e.name = name;
     if (signature) e.signature = signature;
@@ -407,6 +437,7 @@ Status InstallHookLocked(
     }
 
     g_hooks.emplace(target, std::move(e));
+    backup_reservations.Commit();
     ++g_generation;
     return Status::kOk;
 }
