@@ -154,7 +154,8 @@ enum class Status { kOk, kNotInitialized, kLayoutDiscoveryFailed,
                     kAlreadyHooked, kNotHooked, kInvalidArgument,
                     kOutOfMemory, kNoJniBridge, kDeoptUnavailable,
                     kInternalError, kJitSuspendUnavailable,
-                    kSuspendAllUnavailable };
+                    kSuspendAllUnavailable, kGcCriticalSectionUnavailable,
+                    kUnsupportedTarget };
 
 Status Initialize(JNIEnv* env, bool verify = false);  // verify native and Java hooks
 Status Hook(JNIEnv* env, jclass clazz, const char* name, const char* sig,
@@ -167,8 +168,8 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* sig, jmethodID backup);
 Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* sig);
 
-// Force a non-native method to the interpreter (deopt a CALLER to defeat
-// inlining of a hooked method). Opt-in, best-effort, not sticky.
+// Set a non-native method's interpreter entry point. May affect future
+// entries of a known caller; does not evict compiled or inlined callers.
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* sig);
 
 bool        IsInitialized();
@@ -282,11 +283,12 @@ called the original method and dispatches normally.
   The current 68-case debug suite passed without skips on emulators at every
   API level from 26 through 37, including an Android 17 x86_64 emulator with
   16 KiB pages. The release suite passed 68/68 on Android 12 ARM32 and Android
-  16 ARM64 phones. API 26 and 27 x86 release emulators each passed 64/68,
-  failed two concurrent caller cases, and skipped two JIT cases. Their
-  compilers inlined the target even after the hook was installed. A fresh
-  bytecode probe cannot rule out compiled or inlined callers. An API 28 x86
-  release emulator passed 67/68 with one JIT case skipped.
+  16 ARM64 phones. The current release suite passes 68/68 on both phones and
+  API 31, 35, and 37 emulators. API 26 and 27 x86 release emulators each pass
+  64/68 and fail four cases involving compiled callers. API 28 x86 passes
+  67/68 and fails one caller warmup case. These misses are reported as FAIL,
+  including when ART inlined the target after installation. A fresh bytecode
+  probe cannot rule out compiled or inlined callers.
   Concurrent `Unhook` still requires caller quiescence when the quick-proxy
   probe fails. Unknown OEM builds may return `kNoJniBridge` for non-native
   hooks.
@@ -309,9 +311,9 @@ called the original method and dispatches normally.
   target; [Android 9](https://android.googlesource.com/platform/art/+/android-9.0.0_r61/compiler/optimizing/inliner.cc)
   adds that return. Callers can therefore inline a hooked method even after
   installation on those older ART builds. Hooking before callers go hot reduces
-  stale inlines on later ART builds. `Deoptimize` is an opt-in, best-effort way
-  to force a known caller through the interpreter where ART exposes the needed
-  entry point.
+  stale inlines on later ART builds. `Deoptimize` is an opt-in, best-effort
+  entry-point change for a known caller. It does not invalidate other compiled
+  callers, existing inlined copies, or active compiled frames.
 - For interface `default` methods, pass the concrete implementing class to
   `Hook()`. ART can dispatch through a copied method in that class while
   `GetMethodID()` returns the interface's method. ArtHook resolves and checks

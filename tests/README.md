@@ -1,11 +1,11 @@
 # arthook test suite
 
-Android app that exercises arthook against ~50 scenarios across 10
+Android app that exercises arthook against 68 scenarios across 10
 categories. Pass/fail signal feeds back into arthook regressions.
 
 ## Running
 
-1. Open `D:/Project/ArtHook/tests` in Android Studio, or build the APK from
+1. Open this `tests` directory in Android Studio, or build the APK from
    the command line:
 
        ./gradlew.bat :app:assembleDebug
@@ -28,9 +28,7 @@ categories. Pass/fail signal feeds back into arthook regressions.
 
    The runner emits a parseable summary line:
 
-       arthook-test: SUMMARY pass=48 fail=0 skip=2 total=50
-       arthook-test: SKIP test=hook_before_initialize reason="arthook stays initialized for process lifetime"
-       arthook-test: SKIP test=static_initializer_interaction reason="Clinitable already initialized; rerun in fresh process"
+       arthook-test: SUMMARY pass=68 fail=0 skip=0 total=68
 
 ## Categories
 
@@ -49,17 +47,19 @@ categories. Pass/fail signal feeds back into arthook regressions.
 ## Interpreting results
 
 - **PASS**: arthook handled the scenario correctly.
-- **FAIL**: a regression, open with the logcat line attached.
-- **SKIP**: known limitation. See `TESTING.md` for what each skip
+- **FAIL**: an unmet compatibility requirement or regression; include the
+  logcat line when investigating.
+- **SKIP**: scenario not exercised. See `TESTING.md` for what each skip
   reason means.
 
-Common expected SKIPs on a clean build (Android 8–15):
+Possible SKIPs:
 
-- `hook_before_initialize`, arthook is process-lifetime singleton.
 - `static_initializer_interaction`, only runs on the first launch of
   the process; rerunning the suite re-skips.
-- `hook_after_jit_warmup` / `warmup_caller_after_hook`, may skip if
-  the JIT inlined the original before or after the hook was installed.
+- `constructor_init`, if ART rejects hooking the constructor on that build.
+
+`hook_after_jit_warmup` and `warmup_caller_after_hook` report FAIL if a
+hooked call misses, including when the JIT retained an inlined original.
 
 ## Multi-ABI
 

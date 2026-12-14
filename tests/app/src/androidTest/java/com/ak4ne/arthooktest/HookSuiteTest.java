@@ -24,7 +24,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 
-/** Headless driver for the full suite; known limitations report SKIP, so a healthy run has zero FAILs. */
+/** Headless driver for the full suite; a missed hook is a failure even when known. */
 @RunWith(AndroidJUnit4.class)
 public class HookSuiteTest {
     @Test

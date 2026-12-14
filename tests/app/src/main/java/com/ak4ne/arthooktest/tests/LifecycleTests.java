@@ -34,10 +34,8 @@ public final class LifecycleTests {
             NativeBridge.installOrSkip("instance_int_arg");
             try {
                 int v = t.argInt(7);
-                if (v != Targets.SENTINEL_INT) {
-                    Assert.skip("JIT-compiled callers retained inlined original, "
-                                + "known limitation when callers inlined the target");
-                }
+                Assert.expectEq(Targets.SENTINEL_INT, v,
+                                "hook missed after JIT warmup; caller may retain inlined original");
             } finally {
                 NativeBridge.uninstallHook("instance_int_arg");
             }
@@ -53,10 +51,9 @@ public final class LifecycleTests {
                 for (int i = 0; i < 50_000; i++) {
                     int r2 = t.argInt(i);
                     acc += r2;
-                    if (r2 != Targets.SENTINEL_INT) {
-                        Assert.skip("hook missed at iter " + i
-                                    + ", likely JIT inlining of original");
-                    }
+                    Assert.expectEq(Targets.SENTINEL_INT, r2,
+                                    "hook missed at iter " + i
+                                    + "; caller may have inlined original");
                 }
                 Assert.expectTrue(acc != Integer.MIN_VALUE, "guard");
                 Assert.expectEq(50_000, NativeBridge.fireCount("instance_int_arg"));

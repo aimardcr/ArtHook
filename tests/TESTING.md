@@ -75,11 +75,11 @@ when testing an unverified ART build.
 | `jit_warmup_during_hook_install` | A second thread repeatedly invokes a method during JIT warmup while the hook is installed. The thread exits before unhook, avoiding ART's known in-flight JNI dispatch path. |
 | `unhook_after_caller_quiesces` | Warm a caller while hooked, wait for it to exit, unhook, then run the same caller code again and verify the original result. Cleanup also unhooks after an assertion failure so later cases report their own results. |
 
-The API 26 and 27 release emulators fail `concurrent_invoke_8x10000` and
-`unhook_after_caller_quiesces`: Oreo's JIT can inline the tiny target after
-installation despite its non-compilable flag. The two lifecycle JIT cases
-report SKIP for the same known limitation. This is a hook compatibility gap,
-not a passing test result.
+The API 26 and 27 release emulators each pass 64/68 and fail
+`concurrent_invoke_8x10000`, `unhook_after_caller_quiesces`, and both lifecycle
+JIT cases. Oreo's JIT can inline the target despite its non-compilable flag.
+The API 28 release emulator passes 67/68 and fails `hook_after_jit_warmup`.
+A known compatibility gap is still a failed interception.
 
 The opt-in `unhook_during_active_caller` stress case is excluded from normal
 runs. It passed on both physical phones and selected emulators when ART's
@@ -128,8 +128,8 @@ object/null/large-string/array shapes.
 | Test | What it verifies |
 |---|---|
 | `hook_uncalled_method` | Target hasn't been invoked yet this session; hook fires on the first call. |
-| `hook_after_jit_warmup` | Caller is warmed (50 000 iterations) to encourage JIT compilation, then hook is installed. **SKIPs if** the JIT inlined the original, that's a known arthook limitation (we don't deoptimize). |
-| `warmup_caller_after_hook` | Hook is installed first, then 50 000 warm-up iterations run. Verifies the hook stays effective through tier transitions. May SKIP for the same reason. |
+| `hook_after_jit_warmup` | Caller is warmed (50 000 iterations) to encourage JIT compilation, then hook is installed. Fails if a call misses the hook, including when ART retained an inlined original. |
+| `warmup_caller_after_hook` | Hook is installed first, then 50 000 warm-up iterations run. Fails if the hook stops firing through tier transitions. |
 
 ## Failure
 
@@ -169,14 +169,15 @@ executed because:
 
 1. The scenario can't be re-run in the same process (e.g.
    `static_initializer_interaction` after the first run).
-2. The scenario hit a known arthook limitation that has been
-   documented but not yet implemented (JIT-inlined original, full
-   un-initialize).
+2. The scenario cannot be exercised because a prerequisite is unsupported
+   on that runtime (for example, an optional constructor hook).
 3. The device/OS combination doesn't expose the necessary surface
    (rare; not currently used).
 
 SKIPs print their reason on the same line as the result and are
 counted separately from FAILs in the summary.
+An installed hook that misses a call is always a FAIL, even when the cause is
+a known ART limitation.
 
 `static_int_add` is a required compatibility check and reports FAIL if the
 JNI bridge is missing. Other affected tests SKIP so the report remains useful.

@@ -21,7 +21,7 @@ enum class Status {
     kInvalidArgument,   // null/empty argument or other caller misuse
     kOutOfMemory,       // an allocation failed
     kNoJniBridge,       // non-native target but no JNI bridge was captured
-    kDeoptUnavailable,  // Deoptimize() can't run: needed libart symbol stripped
+    kDeoptUnavailable,  // no usable ART interpreter entry point was found
     kInternalError,
     kJitSuspendUnavailable,  // ART cannot be quiesced for a method-kind change
     kSuspendAllUnavailable,  // ART mutators cannot be suspended for patching
@@ -120,12 +120,11 @@ Status ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
 Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* signature, jmethodID backup);
 
-// Force a NON-NATIVE method to run in the interpreter so already-compiled or
-// inlined callers re-dispatch through it. Opt-in mitigation for the AOT/JIT
-// inline gap: to make a hooked method fire from a caller that inlined it,
-// Deoptimize the CALLER (the hooked method itself is refused with
-// kAlreadyHooked). Best-effort and not sticky; returns kDeoptUnavailable when
-// the needed libart symbol is stripped.
+// Set a non-native method's interpreter entry point. This may make future
+// invocations of a known caller execute its bytecode, but does not invalidate
+// compiled callers that already inlined it or active compiled frames. The
+// hooked method itself is refused with kAlreadyHooked. Best-effort and not
+// sticky; returns kDeoptUnavailable when no usable ART entry point is found.
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 
 // Restore the original. Backup storage remains valid. On ART builds where the

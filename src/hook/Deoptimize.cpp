@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Opt-in deoptimization: force a non-native method to run in the interpreter
-// so already-compiled or inlined callers re-dispatch through it. Mirrors
-// LSPlant's lightweight approach (ClassLinker::SetEntryPointsToInterpreter)
-// without hooking ART internals, so it is best-effort and not sticky.
+// Opt-in interpreter entry point for a non-native method. This can affect
+// future calls entering that method, but does not invalidate compiled code in
+// other callers that already inlined it. Best-effort and not sticky.
 
 #include "arthook/ArtHook.h"
 
