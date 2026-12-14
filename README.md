@@ -281,10 +281,11 @@ called the original method and dispatches normally.
   The current 68-case debug suite passed without skips on emulators at every
   API level from 26 through 37, including an Android 17 x86_64 emulator with
   16 KiB pages. The release suite passed 68/68 on Android 12 ARM32 and Android
-  16 ARM64 phones. An API 26 x86 release emulator passed 60/68: compiled
-  callers bypassed hooks in two cases, and those failures left hooks installed
-  for six later cases in the same test process. A fresh bytecode probe cannot
-  rule out already-compiled or AOT-inlined callers.
+  16 ARM64 phones. API 26 and 27 x86 release emulators each passed 64/68,
+  failed two concurrent caller cases, and skipped two JIT cases. Their
+  compilers inlined the target even after the hook was installed. A fresh
+  bytecode probe cannot rule out compiled or inlined callers. An API 28 x86
+  release emulator passed 67/68 with one JIT case skipped.
   Concurrent `Unhook` still requires caller quiescence when the quick-proxy
   probe fails. Unknown OEM builds may return `kNoJniBridge` for non-native
   hooks.
@@ -299,11 +300,15 @@ called the original method and dispatches normally.
   raw pointer out of the `Executable.artMethod` long field, see
   `src/art/ArtMethod.cpp`.
 - AOT-inlined and already-compiled call sites may bypass the hook.
-  `kAccCompileDontBother` only prevents *future* compilation; it does not
-  evict code ART already compiled or inlined, and boot-image
-  AOT inlines never fall out. Hook a method before it goes hot. `Deoptimize`
-  is an opt-in, best-effort way to force a caller through the interpreter where
-  ART exposes the needed entry point.
+  `kAccCompileDontBother` does not evict existing code. On [Android 8.0](https://android.googlesource.com/platform/art/+/android-8.0.0_r7/compiler/optimizing/inliner.cc)
+  and [8.1](https://android.googlesource.com/platform/art/+/android-8.1.0_r31/compiler/optimizing/inliner.cc),
+  ART's inliner also omits `return false` after rejecting a non-compilable
+  target; [Android 9](https://android.googlesource.com/platform/art/+/android-9.0.0_r61/compiler/optimizing/inliner.cc)
+  adds that return. Callers can therefore inline a hooked method even after
+  installation on those older ART builds. Hooking before callers go hot reduces
+  stale inlines on later ART builds. `Deoptimize` is an opt-in, best-effort way
+  to force a known caller through the interpreter where ART exposes the needed
+  entry point.
 - For interface `default` methods, pass the concrete implementing class to
   `Hook()`. ART can dispatch through a copied method in that class while
   `GetMethodID()` returns the interface's method. ArtHook resolves and checks

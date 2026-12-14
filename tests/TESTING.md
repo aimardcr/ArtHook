@@ -73,7 +73,13 @@ when testing an unverified ART build.
 | `concurrent_invoke_8x10000` | 8 threads × 10 000 invocations of a hooked method = 80 000 fires expected. No missed hooks, no crashes. |
 | `concurrent_install_8_threads` | 8 threads each install + uninstall their own (distinct) hook 50 times. Installation path is mutex-serialized; checking the mutex doesn't deadlock. |
 | `jit_warmup_during_hook_install` | A second thread repeatedly invokes a method during JIT warmup while the hook is installed. The thread exits before unhook, avoiding ART's known in-flight JNI dispatch path. |
-| `unhook_after_caller_quiesces` | Warm a caller while hooked, wait for it to exit, unhook, then run the same caller code again and verify the original result. |
+| `unhook_after_caller_quiesces` | Warm a caller while hooked, wait for it to exit, unhook, then run the same caller code again and verify the original result. Cleanup also unhooks after an assertion failure so later cases report their own results. |
+
+The API 26 and 27 release emulators fail `concurrent_invoke_8x10000` and
+`unhook_after_caller_quiesces`: Oreo's JIT can inline the tiny target after
+installation despite its non-compilable flag. The two lifecycle JIT cases
+report SKIP for the same known limitation. This is a hook compatibility gap,
+not a passing test result.
 
 The opt-in `unhook_during_active_caller` stress case is excluded from normal
 runs. It passed on both physical phones and selected emulators when ART's
