@@ -9,7 +9,9 @@ public final class MethodKindTests {
     public static final String CAT = "Methods";
 
     public static void register(TestRunner r) {
-        r.add(CAT, "static_int_add", () -> {
+        // The first case loads the native library and runs ART self-tests.
+        // Cold emulator startup can exceed the normal 10-second case budget.
+        r.add(CAT, "static_int_add", 30_000, () -> {
             Assert.expectEq(5, Targets.staticAdd(2, 3), "pre-hook");
             assertInstalled("static_int_add");
             try {
