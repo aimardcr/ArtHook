@@ -77,8 +77,10 @@ function Wait-AndroidRuntime {
             $pending = $null
             foreach ($name in 'package', 'activity') {
                 $check = Invoke-Adb $Serial @('shell', 'service', 'check', $name)
-                # service check returns zero even when the service is missing.
-                if ($check.Output.Trim() -eq "Service ${name}: not found") {
+                # A missing service also returns zero. Require the positive
+                # response on its own line since adb can add diagnostics.
+                if ($check.ExitCode -ne 0 -or
+                    ($check.Output -split '\r?\n') -notcontains "Service ${name}: found") {
                     $pending = "Android $name service"
                     break
                 }
