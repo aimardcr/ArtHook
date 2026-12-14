@@ -34,10 +34,19 @@ public class ManualRunTest {
         return accepted.get();
     }
 
-    private TestRunner.Summary awaitSummary() throws InterruptedException {
+    private static void assertRunControls(MainActivity activity, boolean enabled) {
+        assertEquals("Run all", enabled, activity.findViewById(R.id.btn_run_all).isEnabled());
+        GridLayout categories = activity.findViewById(R.id.cat_buttons);
+        for (int i = 0; i < categories.getChildCount(); i++) {
+            assertEquals("category " + i, enabled, categories.getChildAt(i).isEnabled());
+        }
+        assertTrue(activity.findViewById(R.id.btn_copy).isEnabled());
+    }
+
+    private TestRunner.Summary awaitSummary(boolean waitForExit) throws InterruptedException {
         CountDownLatch complete = new CountDownLatch(1);
         Observer<ManualRun> observer = run -> {
-            if (run.summary != null) complete.countDown();
+            if (run.summary != null && (!waitForExit || run.readyForNextRun)) complete.countDown();
         };
         instrumentation.runOnMainSync(() -> ManualRun.state().observeForever(observer));
         try {
@@ -65,18 +74,16 @@ public class ManualRunTest {
                 scenario.recreate();
                 assertFalse(start(new TestRunner()));
                 scenario.onActivity(activity -> {
-                    assertFalse(activity.findViewById(R.id.btn_run_all).isEnabled());
-                    GridLayout categories = activity.findViewById(R.id.cat_buttons);
-                    assertFalse(categories.getChildAt(0).isEnabled());
+                    assertRunControls(activity, false);
                     TextView log = activity.findViewById(R.id.log);
                     assertTrue(log.getText().toString().contains("[PASS] runner/first"));
                 });
             } finally {
                 release.countDown();
             }
-            assertEquals(2, awaitSummary().pass);
+            assertEquals(2, awaitSummary(true).pass);
             scenario.onActivity(activity -> {
-                assertTrue(activity.findViewById(R.id.btn_run_all).isEnabled());
+                assertRunControls(activity, true);
                 TextView log = activity.findViewById(R.id.log);
                 String text = log.getText().toString();
                 assertTrue(text.contains("[PASS] runner/first"));
@@ -101,20 +108,28 @@ public class ManualRunTest {
                 }
             }
         });
-        try {
-            assertTrue(start(runner));
-            assertTrue(waiting.await(5, TimeUnit.SECONDS));
-            assertEquals(TestResult.Status.TIMEOUT, awaitSummary().results.get(0).status);
-            assertFalse(start(new TestRunner()));
-        } finally {
-            release.countDown();
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            try {
+                assertTrue(start(runner));
+                assertTrue(waiting.await(5, TimeUnit.SECONDS));
+                assertEquals(TestResult.Status.TIMEOUT, awaitSummary(false).results.get(0).status);
+                assertFalse(start(new TestRunner()));
+                scenario.recreate();
+                scenario.onActivity(activity -> {
+                    assertRunControls(activity, false);
+                    TextView log = activity.findViewById(R.id.log);
+                    assertTrue(log.getText().toString().contains("[TIMEOUT] runner/uninterruptible"));
+                });
+            } finally {
+                release.countDown();
+            }
+            assertEquals(1, awaitSummary(true).fail);
+            assertFalse(runner.hasActiveWorker());
+            scenario.onActivity(activity -> assertRunControls(activity, true));
         }
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (runner.hasActiveWorker() && System.nanoTime() < deadline) Thread.sleep(10);
-        assertFalse(runner.hasActiveWorker());
         TestRunner retry = new TestRunner("arthook-runner-test");
         retry.add("runner", "retry", () -> {});
         assertTrue(start(retry));
-        assertEquals(1, awaitSummary().pass);
+        assertEquals(1, awaitSummary(true).pass);
     }
 }

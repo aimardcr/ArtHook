@@ -18,25 +18,30 @@ final class ManualRun {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final MutableLiveData<ManualRun> current = new MutableLiveData<>();
 
-    private final TestRunner runner;
     final int total;
     final List<TestResult> results = new ArrayList<>();
     TestRunner.Summary summary;
+    boolean readyForNextRun;
 
-    private ManualRun(TestRunner runner, int total) {
-        this.runner = runner;
+    private ManualRun(int total) {
         this.total = total;
     }
 
     static LiveData<ManualRun> state() { return current; }
 
     @MainThread
+    private void publish(TestRunner.Summary result, boolean ready) {
+        summary = result;
+        readyForNextRun = ready;
+        current.setValue(this);
+    }
+
+    @MainThread
     static boolean start(TestRunner runner, List<TestRunner.Entry> entries) {
         ManualRun previous = current.getValue();
-        if (previous != null && (previous.summary == null || previous.runner.hasActiveWorker()))
-            return false;
+        if (previous != null && !previous.readyForNextRun) return false;
 
-        ManualRun run = new ManualRun(runner, entries.size());
+        ManualRun run = new ManualRun(entries.size());
         current.setValue(run);
         Thread driver = new Thread(() -> {
             TestRunner.Summary summary = runner.run(entries, (result, index, total) ->
@@ -44,10 +49,12 @@ final class ManualRun {
                         run.results.add(result);
                         current.setValue(run);
                     }));
-            MAIN.post(() -> {
-                run.summary = summary;
-                current.setValue(run);
-            });
+            // Report timeouts immediately while the cancelled task finishes.
+            if (runner.hasActiveWorker()) {
+                MAIN.post(() -> run.publish(summary, false));
+                runner.awaitWorkerExit();
+            }
+            MAIN.post(() -> run.publish(summary, true));
         }, "arthook-test-driver");
         driver.setDaemon(true);
         driver.start();

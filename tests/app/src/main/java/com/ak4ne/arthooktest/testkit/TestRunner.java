@@ -70,6 +70,21 @@ public final class TestRunner {
         return worker != null && !worker.isTerminated();
     }
 
+    /** Called by the manual driver after run() returns, never by the UI thread. */
+    public void awaitWorkerExit() {
+        ExecutorService worker = lastWorker;
+        if (worker == null) return;
+        boolean interrupted = false;
+        while (!worker.isTerminated()) {
+            try {
+                worker.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
     public List<Entry> byCategory(String c) {
         List<Entry> out = new ArrayList<>();
         for (Entry e : tests) if (e.category.equals(c)) out.add(e);

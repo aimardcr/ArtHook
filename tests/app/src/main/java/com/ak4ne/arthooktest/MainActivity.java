@@ -138,12 +138,16 @@ public class MainActivity extends AppCompatActivity {
         }
         TestRunner.Summary s = run.summary;
         if (!newRun && s == null) return;
-        findViewById(R.id.btn_run_all).setEnabled(s != null);
+        findViewById(R.id.btn_run_all).setEnabled(run.readyForNextRun);
         GridLayout categories = findViewById(R.id.cat_buttons);
         for (int i = 0; i < categories.getChildCount(); i++)
-            categories.getChildAt(i).setEnabled(s != null);
-        summary.setText(s == null ? getString(R.string.running) :
-                getString(R.string.test_summary, s.pass, s.total(), s.fail, s.skip));
+            categories.getChildAt(i).setEnabled(run.readyForNextRun);
+        if (s == null) {
+            summary.setText(R.string.running);
+        } else {
+            String counts = getString(R.string.test_summary, s.pass, s.total(), s.fail, s.skip);
+            summary.setText(run.readyForNextRun ? counts : getString(R.string.waiting_for_test, counts));
+        }
     }
 
     private int colorFor(TestResult.Status st) {

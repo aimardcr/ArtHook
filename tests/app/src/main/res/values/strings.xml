@@ -5,6 +5,7 @@
     <string name="copy_results">Copy results</string>
     <string name="results_copied">Results copied</string>
     <string name="test_still_running">The previous test is still running</string>
+    <string name="waiting_for_test">%1$s • Waiting for the test to exit…</string>
     <string name="running">Running…</string>
     <string name="test_summary">%1$d/%2$d passed • %3$d failed • %4$d skipped</string>
 </resources>
