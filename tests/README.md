@@ -61,7 +61,7 @@ emulator instance for a clean comparison.
 | Args        | All 8 primitive types, null object, 1 MB string, mixed-null object array |
 | Lifecycle   | Hook uncalled method, hook after JIT warm-up, JIT-warm a caller after hook |
 | Failure     | Bogus class/method/signature, null replacement, Initialize twice, hook abstract |
-| Resources   | fd leak check, trampoline page accounting, RSS growth bound |
+| Resources   | File descriptor growth, active hook count, resident memory growth |
 | Diagnostics | Initialization status, loaded ABI, process bitness, page size and device fingerprint |
 
 ## Interpreting results
@@ -81,6 +81,7 @@ Possible SKIPs:
 - `static_initializer_interaction`, only runs on the first launch of
   the process; rerunning the suite re-skips.
 - `constructor_init`, if ART rejects hooking the constructor on that build.
+- Resource checks, if either file descriptor or resident memory reading is unavailable.
 
 `hook_after_jit_warmup` and `warmup_caller_after_hook` report FAIL if a
 hooked call misses, including when the JIT retained an inlined original.

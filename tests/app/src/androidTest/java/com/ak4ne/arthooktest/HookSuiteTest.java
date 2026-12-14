@@ -52,6 +52,9 @@ public class HookSuiteTest {
         List<TestRunner.Entry> selected = r.entries();
         Bundle args = InstrumentationRegistry.getArguments();
         String only = args.getString("only");
+        // Keep the original instrumentation selector working for existing scripts.
+        if ("trampoline_pages_free_after_unhook".equals(only))
+            only = ResourceTests.ACTIVE_HOOK_COUNT;
         if ("unhook_during_active_caller".equals(only) ||
             "native_passthrough_during_active_caller".equals(only)) {
             ConcurrencyTests.registerActiveUnhookStress(r);

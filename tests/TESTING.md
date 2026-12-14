@@ -179,13 +179,17 @@ object/null/large-string/array shapes.
 
 | Test | What it verifies |
 |---|---|
-| `fd_count_stable_after_install_unhook_loop` | 25 install/unhook cycles don't leak file descriptors (delta ≤ 4 for class-loader transients). |
-| `trampoline_pages_free_after_unhook` | Install/unhook handle-balance counter returns to baseline. The RX trampoline page itself is intentionally leaked on unhook (a thread may still be executing it on the lock-free path), so this tracks bookkeeping balance, not munmap. |
-| `rss_growth_bounded_after_loop` | 10 outer × 1 000 inner invocations. RSS growth < 8 MB (allowing JIT cache, class loading). A real leak shows tens of MB. |
+| `fd_count_stable_after_install_unhook_loop` | Open file descriptors grow by at most four over 25 install/unhook cycles. The count excludes the descriptor opened to enumerate `/proc/self/fd`. |
+| `active_hook_count_after_unhook` | The test bridge tracks one additional active hook after installation and returns to baseline after removal. Mapped pages can remain allocated. |
+| `rss_growth_bounded_after_loop` | Resident memory grows by less than 8 MiB over ten rounds of 1,000 calls. Smaller leaks can go undetected. |
+
+The instrumentation driver still accepts the older selector
+`-e only trampoline_pages_free_after_unhook` for the active hook count check.
 
 `backup_holder_growth` is an opt-in resource gate. It warms the process with
-400 install/unhook cycles, then requires RSS growth below 4 MB over another
-400 cycles. It detects class-loader growth from allocating one holder per backup.
+400 install/unhook cycles, then requires RSS growth below 4 MiB over another
+400 cycles. RSS includes all resident memory in the process, so this test
+alone cannot identify the source of any growth.
 
 ## Diagnostics
 
@@ -202,20 +206,20 @@ the library selected for this install.
 
 ## SKIP semantics
 
-A SKIP is **not** a failure. It means the test was deliberately not
-executed because:
+SKIP means the runner could not verify a scenario. The summary counts skips
+separately. Headless instrumentation and the device matrix require every
+selected case to pass, so any skip makes the run unsuccessful.
 
 1. The scenario can't be re-run in the same process (e.g.
    `static_initializer_interaction` after the first run).
 2. The scenario cannot be exercised because a prerequisite is unsupported
    on that runtime (for example, an optional constructor hook).
-3. The device/OS combination doesn't expose the necessary surface
-   (rare; not currently used).
-4. A previous case timed out. The runner stops instead of queuing more work
-   behind a worker that may still be running.
+3. The process could not read a required file descriptor count or VmRSS
+   sample, either before or after the measurement loop.
+4. A previous case timed out or the driver was interrupted. The runner stops
+   scheduling cases because the previous worker may still be running.
 
-SKIPs print their reason on the same line as the result and are
-counted separately from FAILs in the summary.
+SKIPs print their reason on the same line as the result.
 An installed hook that misses a call is always a FAIL, even when the cause is
 a known ART limitation.
 
@@ -233,5 +237,5 @@ JNI bridge is missing. Other affected tests SKIP so the report remains useful.
 4. If the replacement needs a new signature, add a `Hook_yourname`
    function to `test_hooks.cpp` and wire it into the Spec entry.
 
-The framework runs each test on its own thread with a 10 s timeout
+The framework runs cases sequentially on one worker with a 10 s timeout per case
 (override via `r.add(CAT, name, timeoutMs, fn)`).

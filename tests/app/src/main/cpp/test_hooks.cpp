@@ -72,9 +72,9 @@ TestState& State(const char* key) {
     return g_state[key];
 }
 
-// ---- Trampoline-page counter (incremented in install, decremented in unhook)
+// Counts active installs through the test bridge. It does not measure mapped pages.
 
-std::atomic<int> g_trampoline_pages_in_use{0};
+std::atomic<int> g_active_test_hooks{0};
 
 // ---- Replacement functions ----------------------------------------------
 
@@ -760,7 +760,7 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_installHo
     arthook::Status s = arthook::Hook(env, clazz, sp->name, sp->sig, sp->replacement, &st.backup);
     if (s == arthook::Status::kOk) {
         st.installed = true;
-        ++g_trampoline_pages_in_use;
+        ++g_active_test_hooks;
         if (!TargetIsNative(*sp)) {
             st.backup_jm = reinterpret_cast<jmethodID>(st.backup);
         }
@@ -793,7 +793,7 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_installHo
     arthook::Status s = arthook::HookReflected(env, method, sp->replacement, &st.backup);
     if (s == arthook::Status::kOk) {
         st.installed = true;
-        ++g_trampoline_pages_in_use;
+        ++g_active_test_hooks;
         if (!TargetIsNative(*sp)) st.backup_jm = reinterpret_cast<jmethodID>(st.backup);
     }
     return static_cast<jint>(s);
@@ -840,7 +840,7 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_uninstall
     auto& st = State(key.c_str());
     if (s == arthook::Status::kOk && st.installed) {
         st.installed = false;
-        --g_trampoline_pages_in_use;
+        --g_active_test_hooks;
         if (st.declaring_class) {
             env->DeleteGlobalRef(st.declaring_class);
             st.declaring_class = nullptr;
@@ -1028,8 +1028,8 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_invokeBac
 }
 
 JNIEXPORT jint JNICALL
-Java_com_ak4ne_arthooktest_testkit_NativeBridge_trampolinePagesInUse(JNIEnv*, jclass) {
-    return g_trampoline_pages_in_use.load();
+Java_com_ak4ne_arthooktest_testkit_NativeBridge_activeTestHookCount(JNIEnv*, jclass) {
+    return g_active_test_hooks.load();
 }
 
 JNIEXPORT jboolean JNICALL

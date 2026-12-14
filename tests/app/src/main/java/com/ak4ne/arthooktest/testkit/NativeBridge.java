@@ -50,7 +50,7 @@ public final class NativeBridge {
     public static native boolean isInitialized();
     public static native long   processRssKb();
     public static native int    openFdCount();
-    public static native int    trampolinePagesInUse();
+    public static native int    activeTestHookCount();
 
     // Init path tests.
     public static native int    initializeAgain();

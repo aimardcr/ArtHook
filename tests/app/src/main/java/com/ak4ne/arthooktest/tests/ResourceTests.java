@@ -7,43 +7,61 @@ import com.ak4ne.arthooktest.testkit.TestRunner;
 
 public final class ResourceTests {
     public static final String CAT = "Resources";
+    public static final String ACTIVE_HOOK_COUNT = "active_hook_count_after_unhook";
+
+    private static int openFdCount() {
+        int count = NativeBridge.openFdCount();
+        if (count < 0) Assert.skip("Cannot enumerate /proc/self/fd");
+        return count;
+    }
+
+    private static long rssKb() {
+        long rss = NativeBridge.processRssKb();
+        if (rss < 0) Assert.skip("Cannot read VmRSS from /proc/self/status");
+        return rss;
+    }
 
     public static void register(TestRunner r) {
         r.add(CAT, "fd_count_stable_after_install_unhook_loop", () -> {
-            int fdBefore = NativeBridge.openFdCount();
+            int fdBefore = openFdCount();
             for (int i = 0; i < 25; i++) {
                 NativeBridge.installOrSkip("instance_int_arg");
                 Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
             }
-            int fdAfter = NativeBridge.openFdCount();
+            int fdAfter = openFdCount();
             // Allow tiny slack, Android may open transient fds for class loading.
             int delta = fdAfter - fdBefore;
             Assert.expectTrue(delta <= 4,
                               "fd leak: before=" + fdBefore + " after=" + fdAfter);
         });
 
-        r.add(CAT, "trampoline_pages_free_after_unhook", () -> {
-            int p0 = NativeBridge.trampolinePagesInUse();
+        r.add(CAT, ACTIVE_HOOK_COUNT, () -> {
+            int before = NativeBridge.activeTestHookCount();
             NativeBridge.installOrSkip("instance_int_arg");
-            int p1 = NativeBridge.trampolinePagesInUse();
-            Assert.expectTrue(p1 > p0, "trampoline page should be tracked while hooked");
-            Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
-            int p2 = NativeBridge.trampolinePagesInUse();
-            Assert.expectEq(p0, p2, "trampoline page count should return to baseline");
+            try {
+                Assert.expectEq(before + 1, NativeBridge.activeTestHookCount(),
+                                "expected one additional active hook");
+            } finally {
+                Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+            }
+            Assert.expectEq(before, NativeBridge.activeTestHookCount(),
+                            "active hook count should return to baseline");
         });
 
         r.add(CAT, "rss_growth_bounded_after_loop", 30_000, () -> {
             Targets t = new Targets();
-            long rssBefore = NativeBridge.processRssKb();
+            long rssBefore = rssKb();
             for (int i = 0; i < 10; i++) {
                 NativeBridge.installOrSkip("instance_int_arg");
-                for (int j = 0; j < 1000; j++) t.argInt(j);
-                Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+                try {
+                    for (int j = 0; j < 1000; j++) t.argInt(j);
+                } finally {
+                    Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+                }
             }
-            long rssAfter = NativeBridge.processRssKb();
+            long rssAfter = rssKb();
             long deltaKb = rssAfter - rssBefore;
-            // Allow up to 8 MB of growth for JIT artefacts, class loading.
-            // A real leak shows up as tens of MB.
+            // Allow for JIT and class loading. Smaller leaks can go undetected.
             Assert.expectTrue(deltaKb < 8 * 1024,
                               "RSS grew by " + deltaKb + " KB (before " + rssBefore
                               + " after " + rssAfter + ")");
@@ -59,13 +77,13 @@ public final class ResourceTests {
                 Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
             }
             System.gc();
-            long before = NativeBridge.processRssKb();
+            long before = rssKb();
             for (int i = 0; i < 400; i++) {
                 NativeBridge.installOrSkip("instance_int_arg");
                 Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
             }
             System.gc();
-            long after = NativeBridge.processRssKb();
+            long after = rssKb();
             android.util.Log.i("arthook-test", "holder-growth before=" + before
                     + " after=" + after + " delta=" + (after - before));
             Assert.expectTrue(after - before < 4 * 1024,

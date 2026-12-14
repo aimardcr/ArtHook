@@ -6,6 +6,8 @@
 
 #include <dirent.h>
 #include <unistd.h>
+#include <cerrno>
+#include <cinttypes>
 #include <cstdio>
 #include <cstring>
 
@@ -69,12 +71,9 @@ JNIEXPORT jlong JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_processR
     FILE* f = std::fopen("/proc/self/status", "r");
     if (!f) return -1;
     char line[256];
-    long rss = -1;
+    int64_t rss = -1;
     while (std::fgets(line, sizeof(line), f)) {
-        if (std::strncmp(line, "VmRSS:", 6) == 0) {
-            std::sscanf(line + 6, "%ld", &rss);
-            break;
-        }
+        if (std::sscanf(line, "VmRSS: %" SCNd64 " kB", &rss) == 1) break;
     }
     std::fclose(f);
     return static_cast<jlong>(rss);
@@ -84,9 +83,17 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_openFdCou
                                                                                    jclass) {
     DIR* d = ::opendir("/proc/self/fd");
     if (!d) return -1;
+    char own_fd[16];
+    std::snprintf(own_fd, sizeof(own_fd), "%d", ::dirfd(d));
     int n = 0;
-    while (struct dirent* e = ::readdir(d)) {
-        if (e->d_name[0] == '.') continue;
+    for (;;) {
+        errno = 0;
+        const dirent* e = ::readdir(d);
+        if (!e) {
+            if (errno != 0) n = -1;
+            break;
+        }
+        if (e->d_name[0] == '.' || std::strcmp(e->d_name, own_fd) == 0) continue;
         ++n;
     }
     ::closedir(d);
