@@ -43,8 +43,9 @@ Other conventions worth knowing:
 
 - **`reinterpret_cast` is fine and expected**, given the nature of the
   work. Don't try to eliminate it.
-- **No exceptions, no RTTI** in the library itself (release builds set
-  `-fno-exceptions -fno-rtti`). The test app and examples can use either.
+- **No exceptions, no RTTI** in the library itself. `Release`, `RelWithDebInfo`
+  and `MinSizeRel` set `-fno-exceptions -fno-rtti` on the library's C++
+  sources. The test app and examples can use either.
 - **Comments explain *why*, not *what*.** If a comment restates what the
   code obviously does, delete it. Verbose comments are encouraged for ART
   quirks, ABI subtleties, and trampoline assembly.

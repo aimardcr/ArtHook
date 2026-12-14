@@ -57,10 +57,16 @@ target_compile_options(arthook PRIVATE
     -Wall -Wextra
     -fvisibility=hidden
     -fvisibility-inlines-hidden
+    $<$<CONFIG:Release>:-O2>
 )
-target_compile_options(arthook PRIVATE
-    $<$<CONFIG:Release>:-O2 -fno-rtti -fno-exceptions>
-)
+
+# Android Gradle uses RelWithDebInfo for the release APK. Keep the library's
+# C++ settings consistent without changing the consuming target or assembler.
+foreach(config IN ITEMS Release RelWithDebInfo MinSizeRel)
+    target_compile_options(arthook PRIVATE
+        "$<$<AND:$<CONFIG:${config}>,$<COMPILE_LANGUAGE:CXX>>:-fno-rtti;-fno-exceptions>"
+    )
+endforeach()
 
 option(ARTHOOK_NO_LOG "Disable __android_log_print calls" OFF)
 if(ARTHOOK_NO_LOG)
