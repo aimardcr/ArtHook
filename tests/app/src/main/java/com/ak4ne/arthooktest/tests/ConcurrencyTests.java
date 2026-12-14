@@ -87,23 +87,25 @@ public final class ConcurrencyTests {
             Targets t = new Targets();
             for (int i = 0; i < 3; i++) {
                 NativeBridge.installOrSkip("instance_int_arg");
-                NativeBridge.resetState("instance_int_arg");
-                Assert.expectEq(Targets.SENTINEL_INT, t.argInt(10), "iter " + i);
-                Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+                try {
+                    NativeBridge.resetState("instance_int_arg");
+                    Assert.expectEq(Targets.SENTINEL_INT, t.argInt(10), "iter " + i);
+                } finally {
+                    Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+                }
                 Assert.expectEq(11, t.argInt(10), "post iter " + i);
             }
         });
 
         r.add(CAT, "concurrent_invoke_8x10000", 30_000, () -> {
             Targets t = new Targets();
-            NativeBridge.installOrSkip("instance_int_arg");
-            NativeBridge.resetState("instance_int_arg");
-
             final int threads = 8;
             final int iters   = 10_000;
             AtomicInteger errors = new AtomicInteger();
 
+            NativeBridge.installOrSkip("instance_int_arg");
             try {
+                NativeBridge.resetState("instance_int_arg");
                 TestThreads.runTogether("invoke-thread", threads, 25_000, i -> {
                     for (int j = 0; j < iters; j++) {
                         int r2 = t.argInt(j);
