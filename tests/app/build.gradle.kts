@@ -19,6 +19,9 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++17"
+                if (providers.gradleProperty("forceRxTrampolines").orNull == "true") {
+                    cppFlags += "-DARTHOOK_FORCE_RX_TRAMPOLINE=1"
+                }
             }
         }
     }

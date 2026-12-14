@@ -2,6 +2,11 @@
 
 What each test category checks, and what SKIP reasons mean.
 
+To exercise the write-then-execute trampoline fallback even on devices that
+permit RWX mappings, build with `./gradlew assembleDebug -PforceRxTrampolines=true`
+and run the instrumentation suite. A normal build tests the pooled RWX path
+where the device permits it.
+
 ## Methods
 
 | Test | What it verifies |

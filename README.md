@@ -212,7 +212,7 @@ include/arthook/ArtHook.h    -- public API (the only header consumers see)
 src/
   art/                       -- ArtMethod offset accessors + runtime layout discovery
   elf/                       -- libart.so dynamic + on-disk symbol resolver
-  trampoline/                -- per-arch RWX trampoline pages + .S templates
+  trampoline/                -- per-arch executable trampoline pages + .S templates
   probe/                     -- runtime-built probe dex + InMemoryDexClassLoader injection
   hook/                      -- install/remove hooks; jmethodID ↔ ArtMethod mapping
   util/                      -- Log macros + safe memcpy-based offset reads
@@ -238,8 +238,10 @@ A hook installation does the following:
 `Unhook()` restores the saved access flags and entry points and releases the
 declaring-class GlobalRef. The trampoline slot and backup ArtMethod slot are
 retained because invocation is lock-free and a thread may still use them.
-Trampoline slots are packed into pages; repeated hook/unhook cycles eventually
-consume additional pages.
+Trampoline slots are packed into pages where RWX mappings are permitted. If a
+device rejects RWX, each slot uses a page written as RW and then changed to RX.
+Repeated hook/unhook cycles retain these pages because calls can still be in
+flight.
 
 ## Threading
 

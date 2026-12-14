@@ -86,6 +86,36 @@ size_t SlotSize() {
     return (TemplateSize() + 15u) & ~size_t(15);
 }
 
+void WriteTrampoline(uint8_t* slot, void* target, size_t size) {
+    std::memcpy(slot, TemplateBegin(), size);
+    if (kPatchIs64) {
+        uint64_t value = reinterpret_cast<uint64_t>(target);
+        std::memcpy(slot + kPatchOffset, &value, sizeof(value));
+    } else {
+        uint32_t value = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(target));
+        std::memcpy(slot + kPatchOffset, &value, sizeof(value));
+    }
+    __builtin___clear_cache(reinterpret_cast<char*>(slot),
+                            reinterpret_cast<char*>(slot) + size);
+}
+
+TrampolinePage BuildReadThenExecute(void* target, size_t page, size_t size) {
+    void* mem = ::mmap(nullptr, page, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) {
+        LOGE("trampoline: writable mmap failed (%d)", errno);
+        return {};
+    }
+    auto* slot = static_cast<uint8_t*>(mem);
+    WriteTrampoline(slot, target, size);
+    if (::mprotect(mem, page, PROT_READ | PROT_EXEC) != 0) {
+        LOGE("trampoline: executable mprotect failed (%d)", errno);
+        ::munmap(mem, page);
+        return {};
+    }
+    return {slot};
+}
+
 // Slots packed into RWX pages; a page stays writable while it has free slots,
 // so W and X coexist while earlier slots execute (allowed via execmem).
 std::mutex g_pool_mu;
@@ -104,6 +134,10 @@ TrampolinePage BuildTrampoline(void* target) {
         return {};
     }
 
+#if defined(ARTHOOK_FORCE_RX_TRAMPOLINE)
+    return BuildReadThenExecute(target, page, tsize);
+#endif
+
     std::lock_guard<std::mutex> lk(g_pool_mu);
 
     if (!g_page || g_page_off + slot > g_page_size) {
@@ -114,8 +148,9 @@ TrampolinePage BuildTrampoline(void* target) {
         void* mem = ::mmap(nullptr, page, PROT_READ | PROT_WRITE | PROT_EXEC,
                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (mem == MAP_FAILED) {
-            LOGE("trampoline: RWX mmap failed (%d)", errno);
-            return {};
+            // Some ART builds permit executable mappings but reject pages that
+            // are writable and executable at the same time.
+            return BuildReadThenExecute(target, page, tsize);
         }
         g_page = static_cast<uint8_t*>(mem);
         g_page_size = page;
@@ -126,15 +161,7 @@ TrampolinePage BuildTrampoline(void* target) {
     g_page_off += slot;
 
     // Written under the lock so a concurrent fill can't downgrade the page first.
-    std::memcpy(s, TemplateBegin(), tsize);
-    if (kPatchIs64) {
-        uint64_t v = reinterpret_cast<uint64_t>(target);
-        std::memcpy(s + kPatchOffset, &v, sizeof(v));
-    } else {
-        uint32_t v = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(target));
-        std::memcpy(s + kPatchOffset, &v, sizeof(v));
-    }
-    __builtin___clear_cache(reinterpret_cast<char*>(s), reinterpret_cast<char*>(s) + tsize);
+    WriteTrampoline(s, target, tsize);
 
     TrampolinePage out;
     out.entry = s;
