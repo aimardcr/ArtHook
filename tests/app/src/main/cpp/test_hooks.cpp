@@ -23,6 +23,9 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
+extern "C" JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_Targets_nativeLazyAdd(
+    JNIEnv*, jclass, jint, jint);
+
 namespace {
 
 constexpr jint SENTINEL_INT = 0x5EED1234;
@@ -297,6 +300,10 @@ jint Hook_native_registered(JNIEnv*, jclass, jint a, jint b) {
     return SENTINEL_INT;
 }
 
+jint Hook_native_lazy(JNIEnv*, jclass, jint, jint) {
+    return SENTINEL_INT;
+}
+
 // ()Ljava/lang/String;, Targets.UsesDefault.defaultGreet
 jstring Hook_interface_default(JNIEnv* env, jobject) {
     State("interface_default").fire_count++;
@@ -558,6 +565,11 @@ const Spec kSpecs[] = {
      "nativeAddJni",
      "(II)I",
      reinterpret_cast<void*>(&Hook_native_registered)},
+    {"native_lazy",
+     "com/ak4ne/arthooktest/Targets",
+     "nativeLazyAdd",
+     "(II)I",
+     reinterpret_cast<void*>(&Hook_native_lazy)},
     {"interface_default",
      "com/ak4ne/arthooktest/Targets$UsesDefault",
      "defaultGreet",
@@ -709,7 +721,8 @@ const Spec* FindSpec(const std::string& key) {
 }
 
 bool TargetIsNative(const Spec& s) {
-    return std::strcmp(s.key, "native_registered") == 0;
+    return std::strcmp(s.key, "native_registered") == 0 ||
+           std::strcmp(s.key, "native_lazy") == 0;
 }
 
 }  // anonymous namespace
@@ -1027,6 +1040,32 @@ Java_com_ak4ne_arthooktest_testkit_NativeBridge_targetIsNative(JNIEnv* env, jcla
     env->ReleaseStringUTFChars(jkey, c_key);
     const Spec* sp = FindSpec(key);
     return (sp && TargetIsNative(*sp)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_ak4ne_arthooktest_testkit_NativeBridge_invokeLazyNativeBackup(JNIEnv* env, jclass) {
+    void* backup = State("native_lazy").backup;
+    // Never call a possible ART lookup stub as though it were a JNI function.
+    if (backup != reinterpret_cast<void*>(&Java_com_ak4ne_arthooktest_Targets_nativeLazyAdd)) {
+        return -1;
+    }
+    using Fn = jint (*)(JNIEnv*, jclass, jint, jint);
+    jclass target = env->FindClass("com/ak4ne/arthooktest/Targets");
+    if (!target) return -2;
+    jint result = reinterpret_cast<Fn>(backup)(env, target, 2, 3);
+    env->DeleteLocalRef(target);
+    return result;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_ak4ne_arthooktest_testkit_NativeBridge_installLazyNativeWithoutBackup(
+    JNIEnv* env, jclass) {
+    jclass target = env->FindClass("com/ak4ne/arthooktest/Targets");
+    if (!target) return -1;
+    arthook::Status result = arthook::Hook(env, target, "nativeLazyAdd", "(II)I",
+                                            reinterpret_cast<void*>(&Hook_native_lazy), nullptr);
+    env->DeleteLocalRef(target);
+    return static_cast<jint>(result);
 }
 
 JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_initializeAgain(JNIEnv* env,

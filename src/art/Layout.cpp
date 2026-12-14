@@ -190,18 +190,21 @@ struct EntryPointOffsets {
     size_t jni;
     size_t quick;
     void* jni_bridge;
+    void* jni_lookup_stub;
     bool valid;
 };
 
 void InstanceProbeDummy(JNIEnv*, jobject) {}
 
-void* SampleInstanceNativeBridge(JNIEnv* env, size_t quick_offset) {
+void* SampleInstanceNativeBridge(JNIEnv* env, size_t jni_offset, size_t quick_offset,
+                                 void** lookup_stub) {
     jclass instance = Probe::LoadInstanceClass(env);
     if (!instance) return nullptr;
 
     void* candidate = nullptr;
     ArtMethodPtr am = ArtMethodFromJniBinding(env, instance, Probe::MethodName(), "()V");
     if (am) {
+        *lookup_stub = reinterpret_cast<void*>(ReadUintPtr(am, jni_offset));
         uintptr_t before = ReadUintPtr(am, quick_offset);
         JNINativeMethod native{const_cast<char*>(Probe::MethodName()), const_cast<char*>("()V"),
                               reinterpret_cast<void*>(&InstanceProbeDummy)};
@@ -228,7 +231,8 @@ EntryPointOffsets DiscoverEntryPointOffsets(JNIEnv* env, jclass object_class, si
     out.quick = am_size - sizeof(void*);
     out.jni = am_size - 2 * sizeof(void*);
 
-    if (void* bridge = SampleInstanceNativeBridge(env, out.quick)) {
+    if (void* bridge = SampleInstanceNativeBridge(env, out.jni, out.quick,
+                                                  &out.jni_lookup_stub)) {
         out.jni_bridge = bridge;
         LOGI("entry offsets: jni=%zu quick=%zu bridge=%p (instance native probe)",
              out.jni, out.quick, bridge);
@@ -317,6 +321,7 @@ bool DiscoverLayout(JNIEnv* env) {
     g_layout.offset_entry_point_jni = eps.jni;
     g_layout.offset_entry_point_quick_code = eps.quick;
     g_layout.jni_bridge_quick_entry = eps.jni_bridge;
+    g_layout.jni_lookup_stub = eps.jni_lookup_stub;
     g_layout.valid = true;
 
     LOGI("Layout discovered: size=%zu af=%zu jni=%zu quick=%zu",

@@ -30,6 +30,7 @@ What each test category checks, and what SKIP reasons mean.
 | `final_method` | Final on the method itself (not the class). |
 | `abstract_method_graceful` | Abstract method has no real implementation. Either arthook refuses the install (any non-zero status) or the install is a no-op (abstract slot isn't directly invoked through any concrete subclass's vtable). **PASS = no crash, regardless of which path.** |
 | `native_registered_via_register_natives` | Native method explicitly bound by `RegisterNatives`. Hook replaces the JNI binding; backup is the original C function pointer. |
+| `native_lazy_before_first_call` | Unbound JNI lookup stub is rejected as a backup without modifying the method. A hook without backup works before binding; after unhook and normal resolution, a requested backup invokes the original JNI function. |
 | `interface_default_method` | Java 8 interface `default` method on a concrete implementer. Verifies direct dispatch, backup invocation, restoration, and backup invocation after unhook. |
 | `interface_default_reflected_rejected` | A reflected interface default has no concrete implementer, so `HookReflected()` returns `kUnsupportedTarget` without changing dispatch. |
 | `interface_default_inherited` | Finds the copied default in a superclass when the requested class inherits it. |

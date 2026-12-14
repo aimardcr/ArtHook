@@ -37,6 +37,8 @@ public final class NativeBridge {
     public static native String invokeBackupStringNoArg(String testKey, Object thiz);
     public static native String typedDefaultRoundTrip(Object thiz);
     public static native int    invokeBackupIntInst(String testKey, Object thiz, int arg);
+    public static native int    invokeLazyNativeBackup();
+    public static native int    installLazyNativeWithoutBackup();
     public static native int    typedBackupRoundTrip(Object thiz, int arg);
     public static native String defaultDispatchPaths(Object thiz);
 

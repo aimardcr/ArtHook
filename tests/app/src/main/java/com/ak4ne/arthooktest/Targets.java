@@ -144,6 +144,7 @@ public final class Targets {
 
     // Native-target tests.
     public static native int nativeAddJni(int a, int b);
+    public static native int nativeLazyAdd(int a, int b);
 }
 
 class PackagePrivateClass {

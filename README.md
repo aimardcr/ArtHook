@@ -16,7 +16,7 @@ found. See the test results and limitations below.
 - Replace a supported Java method's implementation with a C function of matching
   JNI signature.
 - Hand back a callable backup for the original method: a `jmethodID` for a
-  Java target or a JNI function pointer for a native target.
+  Java target or a resolved JNI function pointer for a native target.
 - Serialize hook installation and removal across threads.
 - Survive ART layout changes across Android releases by **discovering**
   `ArtMethod` field offsets at initialization time rather than hardcoding
@@ -275,10 +275,15 @@ called the original method and dispatches normally.
 ## Caveats
 
 - Compatibility is measured per ART build, not guaranteed for every model.
-  The current 67-case suite passed without skips on emulators at every API
+  The current 68-case suite passed without skips on emulators at every API
   level from 26 through 36, plus Android 12 ARM32 and Android 16 ARM64
   phones. Concurrent `Unhook` remains unsafe as described above. Unknown
   OEM builds may return `kNoJniBridge` for non-native hooks.
+- A native method that has never been called or bound with `RegisterNatives`
+  may still point at ART's lazy JNI lookup stub. That stub is not a callable
+  JNI implementation. Requesting a backup for such a method returns
+  `kUnsupportedTarget` without changing it. Hook it with `backup_out == nullptr`,
+  or let ART resolve it with a normal call before requesting the backup.
 - On Android 11+ default ART builds `jmethodID` is `(index << 1) | 1` (the
   `kSwapablePointer` JNI-IDs mode), not a direct `ArtMethod*`. We
   transparently round-trip through `env->ToReflectedMethod` and read the
@@ -302,13 +307,15 @@ called the original method and dispatches normally.
 - Raw non-native backup IDs refer to class-owned method slots. ART visits
   those slots during moving GC. `RefreshBackup()` remains as a validation API
   for installed hooks; callers no longer need it for GC safety. Backup slots
-  remain allocated after unhook so returned IDs stay valid. ArtHook retains
-  one private class and class loader for every 256 non-native backups created
-  over the process lifetime.
+  remain allocated after unhook so returned IDs stay valid. ArtHook also pins
+  each backup's declaring class after unhook; otherwise a backup from a private
+  class loader can outlive that class and crash ART during later class
+  initialization. It retains one private holder class and class loader for
+  every 256 non-native backups created over the process lifetime.
 
 ## Test app
 
-A comprehensive test suite lives under [`tests/`](tests), 67 tests across
+A comprehensive test suite lives under [`tests/`](tests), 68 tests across
 10 categories (method kinds, modifiers, concurrency, backup, args,
 lifecycle, failure, resources, diagnostics, SSL). Open it as an Android
 Studio project, run on a device/emulator with API 26+, tap **Run all**.

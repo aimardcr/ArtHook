@@ -65,6 +65,9 @@ std::mutex g_mutex;
 uint64_t g_generation = 0;  // protected by g_mutex
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
 std::vector<BackupPool> g_backup_pools;
+// Backup ArtMethods survive Unhook, including probes from private classloaders.
+// Keep their declaring classes alive for the same lifetime.
+std::vector<jclass> g_retained_backup_classes;
 
 auto FindNamedHookLocked(JNIEnv* env, jclass clazz, const char* name, const char* signature)
     -> decltype(g_hooks.begin()) {
@@ -272,6 +275,10 @@ Status InstallHookLocked(
     const int api_level = DeviceApiLevel();
     const uint32_t dont_compile =
         api_level == 26 ? kAccCompileDontBotherOreo : kAccCompileDontBother;
+    // Resolve optional ART symbols before mutators are suspended.
+    static void* const lookup_stub = ResolveLibartSymbol("art_jni_dlsym_lookup_stub");
+    static void* const critical_lookup_stub =
+        ResolveLibartSymbol("art_jni_dlsym_lookup_critical_stub");
     // Use a method slot owned by a private class, so ART's root visitor updates
     // the copied method's declaring-class GcRoot during moving collections.
     // All JNI calls and allocations happen before suspending mutator threads.
@@ -312,6 +319,15 @@ Status InstallHookLocked(
             was_native = (e.original_flags & kAccNative) != 0;
             if (was_native == needs_backup) {
                 transition = Status::kInternalError;
+            } else if (was_native && backup_out &&
+                       ((!Layout().jni_lookup_stub && !lookup_stub) ||
+                        !e.original_jni_entry ||
+                        e.original_jni_entry == Layout().jni_lookup_stub ||
+                        (lookup_stub && e.original_jni_entry == lookup_stub) ||
+                        (critical_lookup_stub && e.original_jni_entry == critical_lookup_stub))) {
+                // ART's lazy resolver expects a managed JNI call frame and
+                // cannot be used as a raw native backup function.
+                transition = Status::kUnsupportedTarget;
             } else if (!was_native && !Layout().jni_bridge_quick_entry) {
                 transition = Status::kNoJniBridge;
             } else {
@@ -368,7 +384,13 @@ Status UnhookEntryLocked(JNIEnv* env, decltype(g_hooks.begin()) it,
 
     // Retain the backup pool and pooled trampoline slot: invocation is
     // lock-free, so a thread may still use either after the transition.
-    if (e.declaring_class_ref) env->DeleteGlobalRef(e.declaring_class_ref);
+    if (e.declaring_class_ref) {
+        if (e.backup_storage) {
+            g_retained_backup_classes.push_back(e.declaring_class_ref);
+        } else {
+            env->DeleteGlobalRef(e.declaring_class_ref);
+        }
+    }
     g_hooks.erase(it);
     ++g_generation;
     LOGI("Unhooked %s%s (target=%p)", name, signature, target);

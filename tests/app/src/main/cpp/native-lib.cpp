@@ -49,6 +49,11 @@ static bool RegisterTargets(JNIEnv* env) {
 
 extern "C" {
 
+JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_Targets_nativeLazyAdd(
+    JNIEnv*, jclass, jint a, jint b) {
+    return a + b;
+}
+
 JNIEXPORT jstring JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_layoutInfo(JNIEnv* env,
                                                                                      jclass) {
     return env->NewStringUTF(arthook::IsInitialized() ? "arthook initialized"

@@ -70,6 +70,28 @@ public final class ModifierTests {
             Assert.expectEq(5, Targets.nativeAddJni(2, 3), "post");
         });
 
+        r.add(CAT, "native_lazy_before_first_call", () -> {
+            Assert.expectEq(NativeBridge.STATUS_UNSUPPORTED_TARGET,
+                    NativeBridge.installHook("native_lazy"), "unbound backup rejected");
+            Assert.expectEq(0, NativeBridge.installLazyNativeWithoutBackup(),
+                    "unbound hook without backup");
+            try {
+                Assert.expectEq(Targets.SENTINEL_INT, Targets.nativeLazyAdd(2, 3),
+                        "unbound hooked");
+            } finally {
+                Assert.expectEq(0, NativeBridge.uninstallHook("native_lazy"));
+            }
+            Assert.expectEq(5, Targets.nativeLazyAdd(2, 3), "post unbound unhook");
+            NativeBridge.installOrSkip("native_lazy");
+            try {
+                Assert.expectEq(Targets.SENTINEL_INT, Targets.nativeLazyAdd(2, 3), "hooked");
+                Assert.expectEq(5, NativeBridge.invokeLazyNativeBackup(), "backup");
+            } finally {
+                NativeBridge.uninstallHook("native_lazy");
+            }
+            Assert.expectEq(5, Targets.nativeLazyAdd(2, 3), "post");
+        });
+
         r.add(CAT, "interface_default_method", () -> {
             Targets.UsesDefault u = new Targets.UsesDefault();
             Assert.expectEq("default-greet", u.defaultGreet(), "pre");

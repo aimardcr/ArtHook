@@ -72,13 +72,17 @@ Status AttachToJavaVM(Fn&& body) {
 
 // Replace `name`/`signature` on `clazz` with `replacement` (JNI calling
 // convention). `backup_out` receives:
-//   - NATIVE target -> callable C fn pointer (original JNI impl).
+//   - NATIVE target -> callable C fn pointer (original JNI impl). If ART has
+//     not yet resolved the native and backup_out is non-null, returns
+//     kUnsupportedTarget without installing a hook. A hook without backup
+//     can still be installed before native resolution.
 //   - NON-NATIVE target -> jmethodID (as void*). Invoke via
 //     env->CallNonvirtual*Method(thiz, declaringClass, backup, args...)
 //     or CallStatic*Method for static targets. Plain virtual Call*Method
 //     re-resolves to the patched target and infinitely recurses.
 // Backup storage remains allocated after Unhook(). Non-native backups occupy
 // class-owned ArtMethod slots tracked by ART's GC, including after unhook.
+// Their declaring classes are also retained for the process lifetime.
 Status Hook(JNIEnv* env,
             jclass clazz,
             const char* name,

@@ -22,6 +22,9 @@ struct ArtMethodLayout {
     // quick entry when hooking a non-native method, so ART's existing
     // bridge code does the quick→JNI ABI fix-up for our replacement.
     void* jni_bridge_quick_entry = nullptr;
+    // Sampled from an unbound native probe before RegisterNatives. This is
+    // ART's lazy JNI resolver, not a callable implementation pointer.
+    void* jni_lookup_stub = nullptr;
 
     bool valid = false;
 };
