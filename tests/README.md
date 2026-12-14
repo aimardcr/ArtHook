@@ -30,6 +30,14 @@ categories. Pass/fail signal feeds back into arthook regressions.
 
        arthook-test: SUMMARY pass=68 fail=0 skip=0 total=68
 
+To run the headless suite on every connected device from Windows:
+
+    .\run-matrix.ps1 -Variant release
+
+Pass `-Serials emulator-5554,emulator-5562` to select devices or `-SkipBuild`
+to reuse existing APKs. The script prints a device table and exits nonzero if
+any suite fails or skips. It does not write a matrix report into the repository.
+
 ## Categories
 
 | Category    | Focus |
