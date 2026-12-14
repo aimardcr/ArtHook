@@ -222,30 +222,37 @@ public final class ConcurrencyTests {
                 }
             };
             NativeBridge.installOrSkip("instance_int_arg");
-            Thread warm = new Thread(callLoop, "caller-before-unhook");
-            warm.start();
+            boolean hooked = true;
             try {
-                Thread.sleep(200);
-            } finally {
-                running.set(false);
-                warm.join(5000);
-            }
-            Assert.expectFalse(warm.isAlive(), "warm caller stuck");
-            Assert.expectEq(0, mismatches.get(), "hooked caller result");
-            Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+                Thread warm = new Thread(callLoop, "caller-before-unhook");
+                warm.start();
+                try {
+                    Thread.sleep(200);
+                } finally {
+                    running.set(false);
+                    warm.join(5000);
+                }
+                Assert.expectFalse(warm.isAlive(), "warm caller stuck");
+                Assert.expectEq(0, mismatches.get(), "hooked caller result");
+                int unhookStatus = NativeBridge.uninstallHook("instance_int_arg");
+                hooked = unhookStatus != 0;
+                Assert.expectEq(0, unhookStatus);
 
-            expected.set(8);
-            running.set(true);
-            Thread after = new Thread(callLoop, "caller-after-unhook");
-            after.start();
-            try {
-                Thread.sleep(200);
+                expected.set(8);
+                running.set(true);
+                Thread after = new Thread(callLoop, "caller-after-unhook");
+                after.start();
+                try {
+                    Thread.sleep(200);
+                } finally {
+                    running.set(false);
+                    after.join(5000);
+                }
+                Assert.expectFalse(after.isAlive(), "post-unhook caller stuck");
+                Assert.expectEq(0, mismatches.get(), "restored caller result");
             } finally {
-                running.set(false);
-                after.join(5000);
+                if (hooked) NativeBridge.uninstallHook("instance_int_arg");
             }
-            Assert.expectFalse(after.isAlive(), "post-unhook caller stuck");
-            Assert.expectEq(0, mismatches.get(), "restored caller result");
         });
     }
 
