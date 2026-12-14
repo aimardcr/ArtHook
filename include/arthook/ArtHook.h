@@ -30,11 +30,12 @@ enum class Status {
 };
 
 // Discovers the ArtMethod layout and probes Java bytecode dispatch to select
-// a safe hook backend. Call once per process before any Hook(). Idempotent.
-// With `verify`, also confirms hooking works on this device by
-// hooking private native and Java probes, returning kInternalError if either
-// fails. A first verified initialization is not published until the
-// self-test passes; later verified calls rerun the test.
+// a hook backend. Call once per process before any Hook(). Idempotent.
+// With `verify`, tests private native and Java methods, their backups, and
+// restoration, returning kInternalError if a probe fails. This does not
+// verify compiled or inlined callers, which can bypass a hook on some ART
+// builds. A first verified initialization is not published until the tests
+// pass; later verified calls rerun them.
 Status Initialize(JNIEnv* env, bool verify = false);
 
 // Internal: required by the AttachToJavaVM template below. Not public API.

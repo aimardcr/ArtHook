@@ -372,8 +372,9 @@ Status InstallHookLocked(
                                                        Layout().jni_bridge_quick_entry);
                     SetEntryPointFromQuickCompiledCode(target, e.quick_redirect.entry);
                     // Precompiled methods remain IsCompilable() even with
-                    // kAccCompileDontBother set, so clear that flag to keep
-                    // newly JIT-compiled callers from inlining the original.
+                    // kAccCompileDontBother set, so clear that flag. ART 8.0/8.1
+                    // can still inline a non-compilable target because their
+                    // inliner omits an early return at that check.
                     SetAccessFlags(target, (e.original_flags & ~kAccPreCompiled) |
                                                dont_compile);
                 } else {

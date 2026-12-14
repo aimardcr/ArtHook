@@ -59,7 +59,7 @@ Common expected SKIPs on a clean build (Android 8–15):
 - `static_initializer_interaction`, only runs on the first launch of
   the process; rerunning the suite re-skips.
 - `hook_after_jit_warmup` / `warmup_caller_after_hook`, may skip if
-  the JIT inlined the original before the hook installed.
+  the JIT inlined the original before or after the hook was installed.
 
 ## Multi-ABI
 

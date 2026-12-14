@@ -228,8 +228,9 @@ A hook installation does the following:
 4. For a native target, replace its JNI entry. For a non-native target on a
    runtime that passes the bytecode dispatch probe, keep the target non-native
    and point its quick entry to a class-owned native proxy. The proxy uses the
-   generic JNI bridge to call the replacement. Clear `kAccPreCompiled` so new
-   JIT callers cannot inline the original body while the hook is installed.
+   generic JNI bridge to call the replacement. Clear `kAccPreCompiled` to
+   discourage new JIT callers from inlining the original body; Android 8.0
+   and 8.1 can still inline it as described below.
 5. If the quick-proxy probe fails, use the earlier method-kind backend for
    ordinary Java methods. It marks the target native and installs the captured
    generic JNI bridge. On ART 14 and newer, copied interface defaults return
