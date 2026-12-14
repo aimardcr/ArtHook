@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// Opt-in interpreter entry point for a non-native method. This can affect
-// future calls entering that method, but does not invalidate compiled code in
-// other callers that already inlined it. Best-effort and not sticky.
 
 #include "arthook/ArtHook.h"
 
@@ -19,8 +15,6 @@ namespace arthook {
 
 namespace {
 
-// `void art::ClassLinker::SetEntryPointsToInterpreter(art::ArtMethod*) const`.
-// Resolved by mangled name; it never dereferences `this`, so we pass nullptr.
 using SetInterpFn = void (*)(const void*, void*);
 
 std::once_flag g_once;
@@ -40,7 +34,6 @@ void EnsureSyms() {
 
 Status DeoptimizeTarget(ArtMethodPtr target) {
     if (!target) return Status::kMethodNotFound;
-    // Native methods have no interpreter code; deopt is a no-op/invalid there.
     if (GetAccessFlags(target) & kAccNative) return Status::kInvalidArgument;
 
     EnsureSyms();
@@ -48,7 +41,6 @@ Status DeoptimizeTarget(ArtMethodPtr target) {
         g_set_interp(nullptr, target);
         return Status::kOk;
     }
-    // A13+ fallback: the symbol is gone but the raw bridge may resolve.
     if (g_to_interp_bridge) {
         SetEntryPointFromQuickCompiledCode(target, g_to_interp_bridge);
         return Status::kOk;
@@ -56,7 +48,7 @@ Status DeoptimizeTarget(ArtMethodPtr target) {
     return Status::kDeoptUnavailable;
 }
 
-}  // namespace
+}
 
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature) {
     if (!IsInitialized()) return Status::kNotInitialized;
@@ -75,4 +67,4 @@ Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signa
     return Status::kInternalError;
 }
 
-}  // namespace arthook
+}

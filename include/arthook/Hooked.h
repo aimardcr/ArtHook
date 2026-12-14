@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// RAII handle for a single arthook installation, with a typed `invoke()`
-// that calls the original method uniformly for native and non-native
-// targets, instance and static.
 
 #ifndef ARTHOOK_HOOKED_H_
 #define ARTHOOK_HOOKED_H_
@@ -16,8 +12,6 @@
 
 namespace arthook {
 
-// Kept for compatibility with older static-library consumers. Backups now
-// live in ART-tracked method arrays, so this operation does nothing.
 namespace detail {
 void RefreshBackupClass(void* backup, void* target);
 }
@@ -31,52 +25,31 @@ public:
     Hooked& operator=(Hooked&& other) noexcept;
     ~Hooked();
 
-    // Install a hook. `clazz` may be a local ref, we promote our own
-    // GlobalRef internally. `replacement` must follow the JNI calling
-    // convention. Idempotent failure: returns the status without altering
-    // *this if install fails.
     Status install(
         JNIEnv* env, jclass clazz, const char* name, const char* signature, void* replacement);
 
-    // Convenience overload: resolve `class_name` via the app classloader
-    // (with FindClass fallback) and forward. Accepts JNI form
-    // ("com/foo/Bar") or dotted form ("com.foo.Bar").
     Status install(JNIEnv* env,
                    const char* class_name,
                    const char* name,
                    const char* signature,
                    void* replacement);
 
-    // Switch the installed JNI callback without restoring the target's ART
-    // method kind. A typed callback can forward to invoke() to run the
-    // original while other threads are still calling the target.
     Status replace(JNIEnv* env, void* replacement);
 
-    // Unhook and release the GlobalRef. Quiesce callers of a non-native
-    // target first; replace() with a forwarding callback can keep calls
-    // behaving normally while the hook remains installed. Required before
-    // destruction (we have no JNIEnv in the destructor). Calling on an
-    // uninstalled handle is a no-op returning kOk.
     Status release(JNIEnv* env);
 
     bool installed() const { return decl_ != nullptr; }
     bool target_is_native() const { return backup_jm_ == nullptr && installed(); }
     bool target_is_static() const { return is_static_; }
 
-    // Invoke the original. `thiz` is ignored for static targets.
-    //
-    // Does not check or clear exceptions: if the original throws, it stays
-    // pending and the return value is unspecified. Returning it straight to
-    // the VM is fine (ART rethrows), but call ExceptionCheck() before any
-    // further JNI calls or before substituting your own result.
     template <class Ret, class... Args>
     Ret invoke(JNIEnv* env, jobject thiz, Args... args) const;
 
 private:
-    void* backup_fn_ = nullptr;      // valid when target was native
-    jmethodID backup_jm_ = nullptr;  // valid when target was non-native
-    void* target_ = nullptr;         // retained for class layout compatibility
-    jclass decl_ = nullptr;          // GlobalRef of declaring class
+    void* backup_fn_ = nullptr;
+    jmethodID backup_jm_ = nullptr;
+    void* target_ = nullptr;
+    jclass decl_ = nullptr;
     bool is_static_ = false;
     std::string name_;
     std::string sig_;
@@ -85,9 +58,6 @@ private:
 template <class Ret, class... Args>
 Ret Hooked::invoke(JNIEnv* env, jobject thiz, Args... args) const {
     if (backup_fn_) {
-        // Native target: call the original JNI impl directly. Second arg is
-        // the declaring jclass (static) or the receiver (instance); pick the
-        // matching fn-ptr type so the call is well-formed.
         if (is_static_) {
             using FnStatic = Ret (*)(JNIEnv*, jclass, Args...);
             return reinterpret_cast<FnStatic>(backup_fn_)(env, decl_, args...);
@@ -95,8 +65,6 @@ Ret Hooked::invoke(JNIEnv* env, jobject thiz, Args... args) const {
         using FnInstance = Ret (*)(JNIEnv*, jobject, Args...);
         return reinterpret_cast<FnInstance>(backup_fn_)(env, thiz, args...);
     }
-
-    // ART visits the backup's class-owned ArtMethod slot during moving GC.
 
 #define ARTHOOK_DISPATCH(Suffix)                                              \
     (is_static_ ? env->CallStatic##Suffix##Method(decl_, backup_jm_, args...) \
@@ -126,6 +94,6 @@ Ret Hooked::invoke(JNIEnv* env, jobject thiz, Args... args) const {
 #undef ARTHOOK_DISPATCH
 }
 
-}  // namespace arthook
+}
 
-#endif  // ARTHOOK_HOOKED_H_
+#endif

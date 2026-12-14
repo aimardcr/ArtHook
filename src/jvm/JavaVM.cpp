@@ -17,12 +17,9 @@ namespace {
 using JniGetVmsFn = jint (*)(JavaVM**, jsize, jsize*);
 
 JniGetVmsFn ResolveJniGetCreatedVMs() {
-    // libart exports JNI_GetCreatedJavaVMs; fall back to libnativehelper
-    // (forwards on Q+) in case libart is in a stricter linker namespace.
     if (auto p = reinterpret_cast<JniGetVmsFn>(ResolveLibartSymbol("JNI_GetCreatedJavaVMs"))) {
         return p;
     }
-    // Not dlclose'd: the resolved fn pointer must stay valid process-wide.
     if (void* h = dlopen("libnativehelper.so", RTLD_NOW)) {
         if (auto p = reinterpret_cast<JniGetVmsFn>(dlsym(h, "JNI_GetCreatedJavaVMs"))) {
             return p;
@@ -32,7 +29,7 @@ JniGetVmsFn ResolveJniGetCreatedVMs() {
     return nullptr;
 }
 
-}  // namespace
+}
 
 namespace detail {
 
@@ -42,7 +39,6 @@ Status AcquireJniEnv(JNIEnv** env_out, JavaVM** vm_out, bool* attached_out) {
     *vm_out = nullptr;
     *attached_out = false;
 
-    // Retry until it resolves, don't cache null forever.
     static std::atomic<JniGetVmsFn> cached{nullptr};
     JniGetVmsFn get_vms = cached.load();
     if (!get_vms) {
@@ -81,6 +77,6 @@ Status AcquireJniEnv(JNIEnv** env_out, JavaVM** vm_out, bool* attached_out) {
     return Status::kInternalError;
 }
 
-}  // namespace detail
+}
 
-}  // namespace arthook
+}

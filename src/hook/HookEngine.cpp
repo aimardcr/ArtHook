@@ -1,13 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// HookEngine: install/remove ArtMethod-level hooks.
-//
-// Threading: g_mutex protects hook records and method edits. JNI resolution
-// occurs outside the lock; named installs recheck the registry, while
-// reflected-hook lookups retry on lifecycle changes. Invocation is lock-free
-// (entry writes are word-sized and aligned). Because invocation is lock-free,
-// Unhook leaks the trampoline page rather than risk freeing one a thread is
-// still executing.
 
 #include "hook/HookEngine.h"
 
@@ -47,20 +38,17 @@ struct HookEntry {
     void* original_jni_entry = nullptr;
     TrampolinePage trampoline = {};
     TrampolinePage quick_redirect = {};
-    jclass declaring_class_ref = nullptr;  // GlobalRef pinning the class
+    jclass declaring_class_ref = nullptr;
     std::string name;
     std::string signature;
 };
 
 struct BackupPool {
-    jclass holder_ref = nullptr;  // Pins ART-tracked method array and DEX loader.
+    jclass holder_ref = nullptr;
     std::vector<ArtMethodPtr> slots;
     unsigned next = 0;
 };
 
-// Initializers are serialized separately because the self-test calls Hook
-// and Unhook, which take g_mutex. Only the self-test thread may use those
-// operations before initialization is published to other threads.
 std::atomic<bool> g_initialized{false};
 std::mutex g_init_mutex;
 thread_local bool g_self_test_active = false;
@@ -68,15 +56,11 @@ thread_local bool g_proxy_probe_active = false;
 std::atomic<bool> g_proxy_probe_complete{false};
 std::atomic<bool> g_proxy_supported{false};
 std::mutex g_mutex;
-uint64_t g_generation = 0;  // protected by g_mutex
+uint64_t g_generation = 0;
 std::unordered_map<ArtMethodPtr, HookEntry> g_hooks;
 std::vector<BackupPool> g_backup_pools;
-// A failed install never publishes its reserved method slots. The install
-// mutex serializes reservations, and each attempt reserves at most two.
 std::array<ArtMethodPtr, 2> g_unused_backup_slots{};
 unsigned g_unused_backup_count = 0;
-// Backup ArtMethods survive Unhook, including probes from private classloaders.
-// Keep their declaring classes alive for the same lifetime.
 std::vector<jclass> g_retained_backup_classes;
 
 auto FindNamedHookLocked(JNIEnv* env, jclass clazz, const char* name, const char* signature)
@@ -115,9 +99,6 @@ ArtMethodPtr AllocateTrackedBackup(JNIEnv* env) {
         BackupPool pool;
         pool.holder_ref = ref;
         pool.slots.reserve(Probe::kBackupPoolSize);
-        // Resolve every slot while the holder still has its original DEX
-        // metadata. Once a slot is replaced with a backup, ART's method-name
-        // lookup must never scan the holder's altered method array again.
         for (unsigned i = 0; i < Probe::kBackupPoolSize; ++i) {
             char name[6];
             Probe::BackupPoolMethodName(i, name);
@@ -159,9 +140,6 @@ bool ReadyForHook() {
     return g_initialized.load() || g_self_test_active;
 }
 
-// ART's ScopedJitSuspend drains queued and active compilations before a
-// method changes between Java and native. Without it, JitCodeCache::Commit
-// can interpret an in-flight Java compilation as a JNI-stub compilation.
 class ScopedJitSuspend {
 public:
     ScopedJitSuspend() {
@@ -188,9 +166,6 @@ private:
     bool active_ = false;
 };
 
-// Mutator threads must see a complete ArtMethod transition. ART's helper
-// suspends them and takes the exclusive mutator lock for the patch window.
-// Call only from a JNI native thread, with no JNI operations inside the scope.
 class ScopedSuspendAll {
 public:
     ScopedSuspendAll() {
@@ -231,10 +206,6 @@ void** BionicTls() {
     return tls;
 }
 
-// ART's method copy requires GC exclusion as well as mutator suspension.
-// Both enum values 10 represent a GC exclusion cause and a fake collector
-// across AOSP API 26-36 (Debugger or AddRemoveAppImageSpace). The fake
-// collector occupies ART's GC slot without running a collection.
 class ScopedGCCriticalSection {
 public:
     explicit ScopedGCCriticalSection(bool required) {
@@ -256,8 +227,6 @@ public:
                  reinterpret_cast<void*>(dtor));
             return;
         }
-        // Bionic reserves TLS slot 7 for art::Thread::Current() on all
-        // supported ABIs. ART reads this slot directly on Android.
         void** tls = BionicTls();
         void* self = tls ? tls[7] : nullptr;
         if (!self) {
@@ -290,17 +259,10 @@ int DeviceApiLevel() {
     return level;
 }
 
-// Install a hook on `target`. Caller holds g_mutex. `declaring` (may be null)
-// is pinned via a GlobalRef so its LinearAlloc (holding `target`) survives
-// the hook. backup_out gets the native fn pointer, or the backup ArtMethod as
-// a jmethodID for non-native targets.
 Status InstallHookLocked(
     JNIEnv* env, jclass declaring, const char* name, const char* signature,
     ArtMethodPtr target, void* replacement, void** backup_out) {
     if (g_hooks.find(target) != g_hooks.end()) return Status::kAlreadyHooked;
-    // An abstract slot has no callable body. Concrete implementations dispatch
-    // through their own ArtMethod, so installing here would report a hook that
-    // can never see those calls.
     if (GetAccessFlags(target) & kAccAbstract) return Status::kUnsupportedTarget;
 
     ScopedJitSuspend jit_pause;
@@ -315,17 +277,10 @@ Status InstallHookLocked(
     const int art_generation = ArtRuntimeGeneration();
     const uint32_t dont_compile =
         api_level == 26 ? kAccCompileDontBotherOreo : kAccCompileDontBother;
-    // Resolve optional ART symbols before mutators are suspended.
     static void* const lookup_stub = ResolveLibartSymbol("art_jni_dlsym_lookup_stub");
     static void* const critical_lookup_stub =
         ResolveLibartSymbol("art_jni_dlsym_lookup_critical_stub");
-    // Use a method slot owned by a private class, so ART's root visitor updates
-    // the copied method's declaring-class GcRoot during moving collections.
-    // All JNI calls and allocations happen before suspending mutator threads.
     const bool needs_backup = (GetAccessFlags(target) & kAccNative) == 0;
-    // ART 14+ ProfileSaver asserts that class-owned copied methods remain
-    // non-native. Probe both JNI and bytecode dispatch before choosing the
-    // quick-proxy path on any ART generation.
     const bool copied_default = (GetAccessFlags(target) & kAccDefault) != 0;
     const bool use_quick_proxy = needs_backup &&
                                  (g_proxy_probe_active || g_proxy_supported.load());
@@ -382,21 +337,16 @@ Status InstallHookLocked(
                         e.original_jni_entry == Layout().jni_lookup_stub ||
                         (lookup_stub && e.original_jni_entry == lookup_stub) ||
                         (critical_lookup_stub && e.original_jni_entry == critical_lookup_stub))) {
-                // ART's lazy resolver expects a managed JNI call frame and
-                // cannot be used as a raw native backup function.
                 transition = Status::kUnsupportedTarget;
             } else if (!was_native && !Layout().jni_bridge_quick_entry) {
                 transition = Status::kNoJniBridge;
             } else {
                 if (!was_native) {
                     CopyArtMethod(e.backup_storage, target);
-                    // The backup must not be scheduled for JIT compilation.
                     SetAccessFlags(e.backup_storage, e.original_flags | dont_compile);
                 }
                 if (e.quick_proxy) {
                     CopyArtMethod(e.quick_proxy, target);
-                    // The proxy is a class-owned native method slot. Do not
-                    // give it the copied/default flags from the target.
                     uint32_t proxy_flags = (e.original_flags & 0xffffu) |
                                            (e.original_flags & kAccDeclaredSynchronized);
                     proxy_flags &= ~(kAccAbstract | kAccInterface);
@@ -405,16 +355,10 @@ Status InstallHookLocked(
                     SetEntryPointFromQuickCompiledCode(e.quick_proxy,
                                                        Layout().jni_bridge_quick_entry);
                     SetEntryPointFromQuickCompiledCode(target, e.quick_redirect.entry);
-                    // Precompiled methods remain IsCompilable() even with
-                    // kAccCompileDontBother set, so clear that flag. ART 8.0/8.1
-                    // can still inline a non-compilable target because their
-                    // inliner omits an early return at that check.
                     SetAccessFlags(target, (e.original_flags & ~kAccPreCompiled) |
                                                dont_compile);
                 } else {
                     uint32_t flags = e.original_flags & ~kAccHookClearMask;
-                    // ART 10-12 caches interpreter dispatch here. ART 13
-                    // repurposed the bit; use ART's generation, not the OS SDK.
                     if (art_generation > 0 && art_generation <= 32)
                         flags &= ~kAccFastInterpreterInvoke;
                     flags |= kAccNative | dont_compile;
@@ -435,8 +379,6 @@ Status InstallHookLocked(
     }
 
     if (backup_out) {
-        // Native: the original JNI fn pointer. Non-native: the backup
-        // ArtMethod as a jmethodID (for env->CallNonvirtual*Method).
         *backup_out = was_native ? e.original_jni_entry : ArtMethodToMethodId(e.backup_storage);
     }
 
@@ -461,8 +403,6 @@ Status UnhookEntryLocked(JNIEnv* env, decltype(g_hooks.begin()) it,
         SetAccessFlags(target, e.original_flags);
     }
 
-    // Retain the backup pool and pooled trampoline slot: invocation is
-    // lock-free, so a thread may still use either after the transition.
     if (e.declaring_class_ref) {
         if (e.backup_storage) {
             g_retained_backup_classes.push_back(e.declaring_class_ref);
@@ -476,8 +416,6 @@ Status UnhookEntryLocked(JNIEnv* env, decltype(g_hooks.begin()) it,
     return Status::kOk;
 }
 
-// Resolve the declaring class of a reflected Method/Constructor as a local
-// ref (caller deletes), nullptr on failure with exceptions cleared.
 jclass DeclaringClassOfReflected(JNIEnv* env, jobject reflected) {
     jclass mcls = env->GetObjectClass(reflected);
     if (!mcls) {
@@ -498,7 +436,7 @@ jclass DeclaringClassOfReflected(JNIEnv* env, jobject reflected) {
     return static_cast<jclass>(cls);
 }
 
-}  // namespace
+}
 
 uint64_t LifecycleGeneration() {
     std::lock_guard<std::mutex> lk(g_mutex);
@@ -536,9 +474,6 @@ Status HookEngine::Initialize(JNIEnv* env, bool verify) {
         g_proxy_supported = supported;
         g_proxy_probe_complete = true;
     }
-    // Run every requested verification, including one requested after an
-    // earlier unverified Initialize(). Do not publish a first initialization
-    // until the test passes. The test itself uses Hook/Unhook on this thread.
     if (verify) {
         g_self_test_active = true;
         bool passed = RunSelfTest(env);
@@ -579,8 +514,6 @@ Status HookEngine::Hook(JNIEnv* env,
     ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);
 
     std::lock_guard<std::mutex> lk(g_mutex);
-    // GetMethodID can initialize the class and reenter ArtHook. Check again
-    // after lookup, including when resolving the target failed.
     if (FindNamedHookLocked(env, clazz, name, signature) != g_hooks.end()) {
         return Status::kAlreadyHooked;
     }
@@ -607,8 +540,6 @@ Status HookEngine::HookReflected(JNIEnv* env,
     ArtMethodPtr target = ArtMethodFromReflected(env, reflected);
     if (!target) return Status::kMethodNotFound;
 
-    // The method's storage belongs to its declaring class. Do not install a
-    // hook if we cannot keep that class alive.
     jclass declaring = DeclaringClassOfReflected(env, reflected);
     if (!declaring) return Status::kMethodNotFound;
 
@@ -617,8 +548,6 @@ Status HookEngine::HookReflected(JNIEnv* env,
         env->DeleteLocalRef(declaring);
         return Status::kAlreadyHooked;
     }
-    // The reflected interface method identifies no concrete copied method.
-    // Installing on that slot can report success while dispatch bypasses it.
     if (GetAccessFlags(target) & kAccDefault) {
         env->DeleteLocalRef(declaring);
         return Status::kUnsupportedTarget;
@@ -686,7 +615,6 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
         if (ArtMethodToMethodId(it->second.backup_storage) != backup) {
             return Status::kInvalidArgument;
         }
-        // ART now tracks this root through the holder class's method array.
         return Status::kOk;
     }
     return Status::kInternalError;
@@ -713,8 +641,6 @@ Status HookEngine::Unhook(JNIEnv* env, jclass clazz, const char* name, const cha
     }
     return Status::kInternalError;
 }
-
-// ---- Public API forwarders -------------------------------------------------
 
 Status Initialize(JNIEnv* env, bool verify) {
     return HookEngine::Initialize(env, verify);
@@ -811,4 +737,4 @@ const char* StatusToString(Status s) {
     return "<unknown>";
 }
 
-}  // namespace arthook
+}

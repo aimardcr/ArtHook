@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// Device preflight: exercise both native and Java method dispatch, including
-// backup invocation and restoration, on fresh private probe classes.
 
 #include "hook/SelfTest.h"
 
@@ -29,7 +26,6 @@ void SelfTestOrig(JNIEnv*, jclass) { g_orig_ran.store(kOrigMagic); }
 
 void SelfTestHook(JNIEnv* env, jclass cls) {
     g_hook_ran.store(kHookMagic);
-    // Prove the backup is callable from inside the replacement.
     if (g_backup) reinterpret_cast<void (*)(JNIEnv*, jclass)>(g_backup)(env, cls);
 }
 
@@ -120,7 +116,7 @@ bool RunJavaSelfTest(JNIEnv* env, bool capability_probe) {
     return passed;
 }
 
-}  // namespace
+}
 
 bool RunJavaDispatchSelfTest(JNIEnv* env) {
     return RunJavaSelfTest(env, true);
@@ -155,7 +151,7 @@ bool RunSelfTest(JNIEnv* env) {
         if (s != Status::kOk) {
             LOGE("SelfTest: Hook failed (%s)", StatusToString(s));
         } else {
-            env->CallStaticVoidMethod(cls, mid);  // -> SelfTestHook -> backup
+            env->CallStaticVoidMethod(cls, mid);
             if (env->ExceptionCheck()) env->ExceptionClear();
             bool hook_fired = g_hook_ran.load() == kHookMagic;
             bool backup_ok = g_orig_ran.load() == kOrigMagic;
@@ -165,7 +161,7 @@ bool RunSelfTest(JNIEnv* env) {
             if (unhook_status == Status::kOk) {
                 g_orig_ran = 0;
                 g_hook_ran = 0;
-                env->CallStaticVoidMethod(cls, mid);  // -> original again
+                env->CallStaticVoidMethod(cls, mid);
                 if (env->ExceptionCheck()) env->ExceptionClear();
                 restored = g_orig_ran.load() == kOrigMagic && g_hook_ran.load() != kHookMagic;
             } else {
@@ -186,4 +182,4 @@ bool RunSelfTest(JNIEnv* env) {
     return result && RunJavaSelfTest(env, false);
 }
 
-}  // namespace arthook
+}

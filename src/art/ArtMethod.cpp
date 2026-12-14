@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// jmethodID encoding: on Android 11+ a jmethodID may be an index
-// `(index << 1) | 1` rather than an ArtMethod*. ART's DecodeMethodId isn't
-// reachable (stripped), so we round-trip via ToReflectedMethod and read the
-// raw pointer from the private Executable.artMethod long field.
 
 #include "art/ArtMethod.h"
 
@@ -24,8 +19,6 @@ namespace arthook {
 
 namespace {
 
-// Cached after first success. Not call_once: a transient first-call failure
-// must not poison resolution forever, so we retry under the lock.
 std::mutex g_exec_mu;
 std::atomic<jfieldID> g_exec_art_method_fid{nullptr};
 
@@ -42,7 +35,6 @@ void EnsureExecutableField(JNIEnv* env) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         env->DeleteLocalRef(exec);
     }
-    // Pre-Android-6 fallback: the field lived directly on Method.
     if (!fid) {
         jclass m = env->FindClass("java/lang/reflect/Method");
         if (env->ExceptionCheck()) env->ExceptionClear();
@@ -95,11 +87,6 @@ bool ReadableRange(uintptr_t start, size_t length, bool* maps_available = nullpt
     return readable;
 }
 
-// ART places copied interface defaults after the class's declared methods.
-// On some builds GetMethodID(implementer, name) returns the interface method
-// even though invoke-virtual dispatches through this copy. Find the copy by
-// validating ART's length-prefixed method array and comparing reflected method
-// identities; never use an unvalidated adjacent address as a hook target.
 ArtMethodPtr FindCopiedDefaultMethod(JNIEnv* env, jclass clazz, jmethodID canonical_id,
                                      bool* concrete_class) {
     *concrete_class = true;
@@ -172,8 +159,6 @@ ArtMethodPtr FindCopiedDefaultMethod(JNIEnv* env, jclass clazz, jmethodID canoni
         declared.erase(std::unique(declared.begin(), declared.end()), declared.end());
         if (!declared.empty() && stride >= 16 && stride <= 256) {
             uintptr_t lowest = declared.front();
-            // <clinit> is the sole method ART may omit from both reflection
-            // arrays before the first reflected direct method.
             for (size_t hidden = 0; hidden <= 1 && !found; ++hidden) {
                 if (lowest < prefix + hidden * stride) continue;
                 uintptr_t base = lowest - hidden * stride;
@@ -186,9 +171,6 @@ ArtMethodPtr FindCopiedDefaultMethod(JNIEnv* env, jclass clazz, jmethodID canoni
                 if (hidden && (GetAccessFlags(reinterpret_cast<ArtMethodPtr>(base)) &
                                (kAccConstructor | kAccStatic)) !=
                                   (kAccConstructor | kAccStatic)) continue;
-                // Reflection covers every declared method except <clinit>.
-                // Require that entire leading segment to match exactly; this
-                // rejects a plausible-looking header inside another method.
                 bool complete_declared_segment = true;
                 for (size_t i = hidden; i < first_copied; ++i) {
                     uintptr_t pointer = base + i * stride;
@@ -235,7 +217,7 @@ ArtMethodPtr FindCopiedDefaultMethod(JNIEnv* env, jclass clazz, jmethodID canoni
     return found;
 }
 
-}  // namespace
+}
 
 ArtMethodPtr ArtMethodFromMethodId(jmethodID id) {
     return reinterpret_cast<ArtMethodPtr>(id);
@@ -258,13 +240,11 @@ ArtMethodPtr ArtMethodFromJniBinding(JNIEnv* env, jclass clazz, const char* name
     }
     if (!id) return nullptr;
 
-    // Fast path: real pointer (indexed IDs have bit 0 set; pointers > 0x10000).
     uintptr_t v = reinterpret_cast<uintptr_t>(id);
     ArtMethodPtr out = nullptr;
     if ((v & 1u) == 0 && v > 0x10000) {
         out = reinterpret_cast<ArtMethodPtr>(id);
     } else {
-        // Slow path: reflect to let ART decode, then read the field.
         jobject reflected = env->ToReflectedMethod(clazz, id, is_static ? JNI_TRUE : JNI_FALSE);
         if (env->ExceptionCheck()) env->ExceptionClear();
         if (!reflected) {
@@ -343,9 +323,7 @@ namespace detail {
 void RefreshBackupClass(void* backup, void* target) {
     (void)backup;
     (void)target;
-    // Retained for binary compatibility. Class-owned backup roots are tracked
-    // by ART and must not be overwritten during a concurrent collection.
 }
-}  // namespace detail
+}
 
-}  // namespace arthook
+}

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+
 #include "trampoline/Trampoline.h"
 
 #include <errno.h>
@@ -81,7 +82,6 @@ size_t PageSize() {
     return ps > 0 ? static_cast<size_t>(ps) : 4096;
 }
 
-// 16-byte aligned slots (keeps the arm64 8-byte literal aligned).
 size_t SlotSize() {
     return (TemplateSize() + 15u) & ~size_t(15);
 }
@@ -116,8 +116,6 @@ TrampolinePage BuildReadThenExecute(void* target, size_t page, size_t size) {
     return {slot};
 }
 
-// Slots packed into RWX pages; a page stays writable while it has free slots,
-// so W and X coexist while earlier slots execute (allowed via execmem).
 std::mutex g_pool_mu;
 uint8_t* g_page = nullptr;
 size_t g_page_size = 0;
@@ -163,7 +161,7 @@ TrampolinePage InstallRedirectCode(const void* code, size_t size) {
     return {mem};
 }
 
-}  // namespace
+}
 
 TrampolinePage BuildTrampoline(void* target) {
     const size_t page = PageSize();
@@ -181,15 +179,11 @@ TrampolinePage BuildTrampoline(void* target) {
     std::lock_guard<std::mutex> lk(g_pool_mu);
 
     if (!g_page || g_page_off + slot > g_page_size) {
-        // Full page needs no more writes: best-effort drop W (RWX -> RX), safe
-        // while slots execute. If the platform forbids it, stay RWX silently.
         if (g_page) ::mprotect(g_page, g_page_size, PROT_READ | PROT_EXEC);
 
         void* mem = ::mmap(nullptr, page, PROT_READ | PROT_WRITE | PROT_EXEC,
                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (mem == MAP_FAILED) {
-            // Some ART builds permit executable mappings but reject pages that
-            // are writable and executable at the same time.
             return BuildReadThenExecute(target, page, tsize);
         }
         g_page = static_cast<uint8_t*>(mem);
@@ -200,7 +194,6 @@ TrampolinePage BuildTrampoline(void* target) {
     uint8_t* s = g_page + g_page_off;
     g_page_off += slot;
 
-    // Written under the lock so a concurrent fill can't downgrade the page first.
     WriteTrampoline(s, target, tsize);
 
     TrampolinePage out;
@@ -213,8 +206,6 @@ TrampolinePage BuildMethodRedirect(void* proxy, size_t quick_entry_offset) {
     if (!proxy) return {};
 #if defined(__x86_64__)
     if (quick_entry_offset > INT32_MAX) return {};
-    // ART quick x86_64 passes ArtMethod* in rdi. Change only that register;
-    // argument registers and the caller's stack remain intact.
     uint8_t code[] = {0x48, 0xbf, 0, 0, 0, 0, 0, 0, 0, 0,
                       0xff, 0xa7, 0, 0, 0, 0};
     const uint64_t method = reinterpret_cast<uint64_t>(proxy);
@@ -223,7 +214,6 @@ TrampolinePage BuildMethodRedirect(void* proxy, size_t quick_entry_offset) {
     std::memcpy(code + 12, &displacement, sizeof(displacement));
 #elif defined(__i386__)
     if (quick_entry_offset > INT32_MAX) return {};
-    // On ART x86 the current ArtMethod is in eax.
     uint8_t code[] = {0xb8, 0, 0, 0, 0, 0xff, 0xa0, 0, 0, 0, 0};
     const uint32_t method = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(proxy));
     const int32_t displacement = static_cast<int32_t>(quick_entry_offset);
@@ -233,17 +223,17 @@ TrampolinePage BuildMethodRedirect(void* proxy, size_t quick_entry_offset) {
     if (quick_entry_offset % 8 || quick_entry_offset > 32760) {
         return {};
     }
-    uint32_t code[5] = {0x58000060u,  // ldr x0, literal at +12
+    uint32_t code[5] = {0x58000060u,
                         0xf9400010u | (static_cast<uint32_t>(quick_entry_offset / 8) << 10),
-                        0xd61f0200u,  // br x16
+                        0xd61f0200u,
                         0, 0};
     const uint64_t method = reinterpret_cast<uint64_t>(proxy);
     std::memcpy(reinterpret_cast<uint8_t*>(code) + 12, &method, sizeof(method));
 #elif defined(__arm__)
     if (quick_entry_offset > 4095) return {};
-    uint32_t code[4] = {0xe59f0004u,  // ldr r0, literal at +12
+    uint32_t code[4] = {0xe59f0004u,
                         0xe590c000u | static_cast<uint32_t>(quick_entry_offset),
-                        0xe12fff1cu,  // bx ip
+                        0xe12fff1cu,
                         static_cast<uint32_t>(reinterpret_cast<uintptr_t>(proxy))};
 #endif
     return InstallRedirectCode(code, sizeof(code));
@@ -255,9 +245,6 @@ TrampolinePage BuildMethodRedirect(void* proxy, size_t quick_entry_offset) {
 }
 
 void FreeTrampoline(TrampolinePage) {
-    // No-op: pooled slots can't be unmapped individually, and lock-free
-    // invocation means a slot may still execute after Unhook, so we never
-    // reclaim one (install-failure rollback leaks one slot, rare).
 }
 
-}  // namespace arthook
+}

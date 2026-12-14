@@ -46,15 +46,10 @@ jclass TryFindClass(JNIEnv* env, const char* slashed) {
     return c;
 }
 
-// Cached app classloader (GlobalRef) and ClassLoader.loadClass id. Resolved
-// once via ActivityThread.currentApplication().getClassLoader(); set-once
-// under the lock, then read freely.
 std::mutex g_cl_mu;
 jobject g_app_loader = nullptr;
 jmethodID g_load_class = nullptr;
 
-// Returns false until an Application exists (e.g. early zygote), so the
-// caller falls back to FindClass.
 bool EnsureAppLoader(JNIEnv* env) {
     std::lock_guard<std::mutex> lk(g_cl_mu);
     if (g_app_loader && g_load_class) return true;
@@ -122,17 +117,15 @@ jclass LoadViaAppClassLoader(JNIEnv* env, const char* dotted) {
     return reinterpret_cast<jclass>(loaded);
 }
 
-}  // namespace
+}
 
 jclass FindClassByName(JNIEnv* env, const char* name) {
     if (!env || !name || !*name) return nullptr;
-    // JNI with a pending exception is UB; bail without clearing it.
     if (env->ExceptionCheck()) {
         LOGE("FindClassByName: called with a pending exception");
         return nullptr;
     }
 
-    // App classloader first (superset of FindClass), then FindClass.
     std::string dotted = HasSlash(name) ? ToDotted(name) : name;
     std::string slashed = HasDot(name) ? ToSlashed(name) : name;
 
@@ -142,4 +135,4 @@ jclass FindClassByName(JNIEnv* env, const char* name) {
     return nullptr;
 }
 
-}  // namespace arthook
+}

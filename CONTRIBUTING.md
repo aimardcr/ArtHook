@@ -46,9 +46,8 @@ Other conventions worth knowing:
 - **No exceptions, no RTTI** in the library itself. `Release`, `RelWithDebInfo`
   and `MinSizeRel` set `-fno-exceptions -fno-rtti` on the library's C++
   sources. The test app and examples can use either.
-- **Comments explain *why*, not *what*.** If a comment restates what the
-  code obviously does, delete it. Verbose comments are encouraged for ART
-  quirks, ABI subtleties, and trampoline assembly.
+- **Keep comments brief.** Put API usage and compatibility notes in
+  `README.md`.
 
 ## What kinds of PRs are welcome
 

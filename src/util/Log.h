@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+
 #ifndef ARTHOOK_UTIL_LOG_H_
 #define ARTHOOK_UTIL_LOG_H_
 
@@ -16,4 +17,4 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, ARTHOOK_LOG_TAG, __VA_ARGS__)
 #endif
 
-#endif  // ARTHOOK_UTIL_LOG_H_
+#endif

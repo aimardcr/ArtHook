@@ -1,10 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// ELF symbol resolution for libart.so without dlsym. Walks the in-memory
-// .dynsym first; on a miss, mmaps libart.so on disk and walks .symtab (only
-// useful on userdebug/eng, release libart is stripped). All table offsets
-// are bounds-checked against the mapping so a malformed/obfuscated libart
-// can't trigger an out-of-bounds read.
 
 #include "elf/ElfResolver.h"
 
@@ -73,18 +67,15 @@ inline bool NameMatches(const char* s, const char* q, bool prefix) {
     return prefix ? std::strncmp(s, q, std::strlen(q)) == 0 : std::strcmp(s, q) == 0;
 }
 
-// Overflow-safe: is [off, off+len) within [0, size)?
 inline bool FitsIn(uint64_t off, uint64_t len, uint64_t size) {
     return off <= size && size - off >= len;
 }
 
-// Largest dynstr offset we'll trust, plus a guarantee the string is
-// NUL-terminated within it. Returns false if `st_name` is out of bounds.
 bool SafeStr(const char* strtab, size_t st_name, size_t strmax, const char** out) {
     if (st_name >= strmax) return false;
     const char* s = strtab + st_name;
     size_t avail = strmax - st_name;
-    if (strnlen(s, avail) >= avail) return false;  // not terminated in bounds
+    if (strnlen(s, avail) >= avail) return false;
     *out = s;
     return true;
 }
@@ -99,7 +90,6 @@ int IteratePhdrCb(struct dl_phdr_info* info, size_t, void* data) {
     out->base = info->dlpi_addr;
     out->path = name;
 
-    // Record each PT_LOAD separately: gaps between segments need not be mapped.
     const Elf_Dyn* dyn = nullptr;
     size_t dyn_size = 0;
     for (int i = 0; i < info->dlpi_phnum; ++i) {
@@ -177,7 +167,6 @@ int IteratePhdrCb(struct dl_phdr_info* info, size_t, void* data) {
                          max_syms, size_t{200000}});
     };
 
-    // SysV hash gives nchain; GNU hash needs a bounded walk; else estimate from strtab gap.
     if (sysv_hash && HasBytes(*out, reinterpret_cast<uintptr_t>(sysv_hash), 8)) {
         out->dynsym_count = std::min<size_t>(sysv_hash[1], max_syms);
     } else if (gnu_hash && HasBytes(*out, reinterpret_cast<uintptr_t>(gnu_hash), 16)) {
@@ -221,7 +210,7 @@ bool EnsureInit() {
         dl_iterate_phdr(&IteratePhdrCb, &g_info);
         if (!g_info.base) LOGE("ElfResolver: libart.so not found in process");
     });
-    return g_info.base != 0;  // located, file fallback works even if dynsym is null
+    return g_info.base != 0;
 }
 
 void* LookupInDynsym(const char* name, bool prefix) {
@@ -254,8 +243,6 @@ void* LookupInFileSymtab(const char* name, bool prefix) {
         nullptr,
     };
 
-    // Only the loaded module's own file rebases correctly onto base; track
-    // whether we opened g_info.path so we never rebase from a candidate.
     int fd = -1;
     bool opened_real = false;
     const char* path = g_info.path.c_str();
@@ -269,7 +256,6 @@ void* LookupInFileSymtab(const char* name, bool prefix) {
         return nullptr;
     }
     if (!opened_real) {
-        // A candidate may be a different build; can't trust its st_value.
         ::close(fd);
         return nullptr;
     }
@@ -329,7 +315,7 @@ void* LookupInFileSymtab(const char* name, bool prefix) {
     return result;
 }
 
-}  // namespace
+}
 
 void* ResolveLibartSymbol(const char* name) {
     if (!EnsureInit()) return nullptr;
@@ -356,4 +342,4 @@ void* ResolveLibartSymbolAny(const char* const* names, size_t count) {
     return nullptr;
 }
 
-}  // namespace arthook
+}

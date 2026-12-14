@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// Hook installation engine. The public API in include/arthook/ArtHook.h
-// forwards here.
 
 #ifndef ARTHOOK_HOOK_HOOKENGINE_H_
 #define ARTHOOK_HOOK_HOOKENGINE_H_
@@ -39,16 +36,13 @@ public:
     static bool IsInitialized();
 };
 
-// Internal: true if `target` (an ArtMethodPtr) currently has a hook record.
 bool IsTargetHooked(void* target);
 
-// Internal lifecycle generation, used to retry resolution if another thread
-// changed a method while JNI lookup was in progress.
 uint64_t LifecycleGeneration();
 constexpr unsigned kMaxLifecycleRetries = 64;
 Status DeoptimizeIfUnchanged(uint64_t generation, void* target,
                              Status (*deoptimize)(void*), bool* retry);
 
-}  // namespace arthook
+}
 
-#endif  // ARTHOOK_HOOK_HOOKENGINE_H_
+#endif

@@ -22,7 +22,7 @@ IncludeBlocks: Preserve
 SortIncludes: CaseSensitive
 
 NamespaceIndentation: None
-FixNamespaceComments: true
+FixNamespaceComments: false
 
 BinPackArguments: false
 BinPackParameters: false

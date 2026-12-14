@@ -13,9 +13,6 @@ namespace arthook {
 
 namespace {
 
-// Reclaim the declaring-class GlobalRef when a handle is dropped without
-// release(). We do NOT auto-Unhook: the hook stays installed (a warned leak),
-// since Unhook at teardown might run when classes are no longer loadable.
 void BestEffortReleaseRef(jclass decl) {
     if (!decl) return;
     JNIEnv* env = nullptr;
@@ -27,7 +24,7 @@ void BestEffortReleaseRef(jclass decl) {
     if (attached && vm) vm->DetachCurrentThread();
 }
 
-}  // namespace
+}
 
 Hooked::Hooked(Hooked&& o) noexcept
     : backup_fn_(o.backup_fn_),
@@ -137,8 +134,6 @@ Status Hooked::release(JNIEnv* env) {
     if (!env) return Status::kInvalidArgument;
 
     Status s = arthook::Unhook(env, decl_, name_.c_str(), sig_.c_str());
-    // Tear down only once the hook is gone (kOk / kNotHooked); on other
-    // failures keep state so installed() stays true and the caller can retry.
     if (s != Status::kOk && s != Status::kNotHooked) {
         return s;
     }
@@ -154,4 +149,4 @@ Status Hooked::release(JNIEnv* env) {
     return s;
 }
 
-}  // namespace arthook
+}

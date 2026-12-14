@@ -1,10 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// 32-bit x86 trampoline, 6 bytes. Position-independent push-imm32 / ret
-// pattern (no rip-relative addressing available on i386):
-//
-//   68 ?? ?? ?? ??         push imm32      ; patched target
-//   c3                     ret             ; pops it into EIP
 
     .section .rodata
     .global  arthook_tramp_x86_template

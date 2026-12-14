@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-//
-// Runtime ArtMethod layout discovery. Probes java.lang.Object to derive the
-// four numbers we need (size, access_flags offset, JNI entry offset, quick
-// entry offset) without hardcoding any per-version constants.
 
 #include "art/Layout.h"
 
@@ -68,8 +64,6 @@ bool PointsIntoLibart(uintptr_t p) {
     return p >= g_libart_base && p < g_libart_end;
 }
 
-// A usable bridge is the generic-JNI trampoline, not the interpreter bridge
-// or resolution trampoline (installing those crashes or silently no-ops).
 bool BridgeUsable(uintptr_t cand) {
     if (!PointsIntoLibart(cand)) return false;
     static uintptr_t interp =
@@ -94,7 +88,7 @@ void* ProbeThreadQuickEntries() {
 #endif
     uintptr_t current = tls ? reinterpret_cast<uintptr_t>(tls[7]) : 0;
 #if defined(__aarch64__)
-    current &= 0x00ffffffffffffffULL;  // Bionic heap pointer tag.
+    current &= 0x00ffffffffffffffULL;
 #endif
     void* libm = dlopen("libm.so", RTLD_NOW | RTLD_LOCAL);
     void* cos_fn = libm ? dlsym(libm, "cos") : nullptr;
@@ -124,16 +118,12 @@ void* ProbeThreadQuickEntries() {
             slots[2] == acos_fn && slots[3] == asin_fn) {
             const int art_generation = ArtRuntimeGeneration();
             if (art_generation < 26 || art_generation > 37) return nullptr;
-            // AOSP quick_entrypoints_list.h: generic JNI is seven slots
-            // before Cos through ART 13, eight starting with ART 14.
             return slots[art_generation >= 34 ? -8 : -7];
         }
     }
     return nullptr;
 }
 
-// Methods of one class are stored contiguously. JNI IDs can be odd-valued
-// indices on recent ART, so resolve each one to its underlying ArtMethod.
 size_t DiscoverArtMethodSize(JNIEnv* env, jclass object_class) {
     static constexpr struct {
         const char* name;
@@ -177,10 +167,6 @@ size_t DiscoverArtMethodSize(JNIEnv* env, jclass object_class) {
     return candidate;
 }
 
-// access_flags_ offset. Value-matching is unreliable (modern ART strips
-// kAccNative from intrinsics, wait() is no longer native), so we find the
-// unique word whose low halfword, for all four public probes, is a subset
-// of {public,final,native} and includes kAccPublic.
 size_t DiscoverAccessFlagsOffset(JNIEnv* env, jclass object_class, size_t am_size) {
     static constexpr struct {
         const char* name;
@@ -204,7 +190,7 @@ size_t DiscoverAccessFlagsOffset(JNIEnv* env, jclass object_class, size_t am_siz
         ams[i] = am;
     }
 
-    constexpr uint32_t kLowMask = kAccPublic | kAccFinal | kAccNative;  // 0x0111
+    constexpr uint32_t kLowMask = kAccPublic | kAccFinal | kAccNative;
     size_t candidate = static_cast<size_t>(-1);
     for (size_t off = 0; off + 4 <= am_size - 2 * sizeof(void*); off += 4) {
         bool ok = true;
@@ -236,11 +222,6 @@ size_t DiscoverAccessFlagsOffset(JNIEnv* env, jclass object_class, size_t am_siz
     return static_cast<size_t>(-1);
 }
 
-// Entry offsets fall out of am_size (trailing PtrSizedFields = data_,
-// quick_code). The JNI bridge (art_quick_generic_jni_trampoline, for
-// non-native hooks) is sampled from an instance native, then found by symbol,
-// ART's thread quick-entry table, or Object native method. If all fail,
-// hooks return kNoJniBridge.
 struct EntryPointOffsets {
     size_t jni;
     size_t quick;
@@ -344,7 +325,7 @@ EntryPointOffsets DiscoverEntryPointOffsets(JNIEnv* env, jclass object_class, si
     return out;
 }
 
-}  // namespace
+}
 
 int ArtRuntimeGeneration() {
     static const int generation = [] {
@@ -420,4 +401,4 @@ bool DiscoverLayout(JNIEnv* env) {
     return true;
 }
 
-}  // namespace arthook
+}
