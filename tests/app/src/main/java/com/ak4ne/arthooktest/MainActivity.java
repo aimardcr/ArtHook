@@ -3,7 +3,6 @@ package com.ak4ne.arthooktest;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.SpannableStringBuilder;
@@ -16,6 +15,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.ColorRes;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -103,9 +103,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         appendLine("device: " + Build.MANUFACTURER + " " + Build.MODEL
-                   + ", API " + Build.VERSION.SDK_INT, Color.DKGRAY);
+                   + ", API " + Build.VERSION.SDK_INT, R.color.log_info);
         appendLine("registered " + runner.entries().size() + " tests across "
-                   + categoriesInOrder().size() + " categories.", Color.DKGRAY);
+                   + categoriesInOrder().size() + " categories.", R.color.log_info);
         refreshLog();
         ManualRun.state().observe(this, this::showRun);
     }
@@ -127,7 +127,7 @@ public class MainActivity extends AppCompatActivity {
             displayedRun = run;
             displayedResults = 0;
             logBuffer.clear();
-            appendLine("running " + run.total + " tests…", Color.BLUE);
+            appendLine("running " + run.total + " tests…", R.color.log_run);
         }
         if (newRun || displayedResults < run.results.size()) {
             while (displayedResults < run.results.size()) {
@@ -150,20 +150,21 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private int colorFor(TestResult.Status st) {
+    @ColorRes
+    private static int colorFor(TestResult.Status st) {
         switch (st) {
-            case PASS: return 0xFF0F7B0F;
-            case FAIL: return 0xFFB00020;
-            case TIMEOUT: return 0xFFB00020;
-            case SKIP: return 0xFF8A6D00;
-            default:   return Color.BLACK;
+            case PASS: return R.color.log_pass;
+            case FAIL:
+            case TIMEOUT: return R.color.log_fail;
+            case SKIP: return R.color.log_skip;
+            default: return R.color.log_info;
         }
     }
 
-    private void appendLine(String s, int color) {
+    private void appendLine(String s, @ColorRes int color) {
         int start = logBuffer.length();
         logBuffer.append(s).append('\n');
-        logBuffer.setSpan(new ForegroundColorSpan(color), start, logBuffer.length(),
+        logBuffer.setSpan(new ForegroundColorSpan(getColor(color)), start, logBuffer.length(),
                           android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 

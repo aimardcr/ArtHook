@@ -1,11 +1,15 @@
 package com.ak4ne.arthooktest;
 
+import android.content.Context;
+import android.content.res.Configuration;
 import android.view.View;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.core.graphics.ColorUtils;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -15,6 +19,24 @@ import static org.junit.Assert.assertTrue;
 
 @RunWith(AndroidJUnit4.class)
 public class MainActivityLayoutTest {
+    @Test
+    public void logColorsStayReadableInBothThemes() {
+        Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        int[] colors = { R.color.log_info, R.color.log_run, R.color.log_pass,
+                R.color.log_fail, R.color.log_skip };
+        for (int mode : new int[] { Configuration.UI_MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES }) {
+            Configuration config = new Configuration();
+            config.uiMode = mode;
+            Context themed = target.createConfigurationContext(config);
+            int background = themed.getColor(R.color.log_background);
+            for (int color : colors) {
+                double contrast = ColorUtils.calculateContrast(themed.getColor(color), background);
+                assertTrue(themed.getResources().getResourceEntryName(color)
+                        + " contrast " + contrast + " in mode " + mode, contrast >= 4.5);
+            }
+        }
+    }
+
     private static void layout(MainActivity activity, int widthDp, int heightDp) {
         View root = activity.findViewById(R.id.root);
         float density = activity.getResources().getDisplayMetrics().density;

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="log_background">#191919</color>
+    <color name="log_info">#D6D9DE</color>
+    <color name="log_run">#9CC3FF</color>
+    <color name="log_pass">#89D195</color>
+    <color name="log_fail">#FF9CAB</color>
+    <color name="log_skip">#FACC66</color>
+</resources>
