@@ -49,6 +49,13 @@ This produces `build/arm64/libarthook.a`.
 
 Supported ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`.
 
+For devices with 16 KiB pages, check the load segments of the final shared
+library and the alignment of its uncompressed entry in the APK. Building a
+static archive alone cannot verify either. The [test app](tests/app/src/main/cpp/CMakeLists.txt)
+sets both linker page sizes for its 64-bit builds with NDK r27. See
+[Android's page size guide](https://developer.android.com/guide/practices/page-sizes)
+for the packaging checks.
+
 ## Consuming from another NDK project
 
 ```cmake
