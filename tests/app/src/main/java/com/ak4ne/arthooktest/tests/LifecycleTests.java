@@ -8,6 +8,14 @@ import com.ak4ne.arthooktest.testkit.TestRunner;
 public final class LifecycleTests {
     public static final String CAT = "Lifecycle";
 
+    private static final class WarmedCaller {
+        final Targets target = new Targets();
+
+        int invoke(int value) {
+            return target.argInt(value);
+        }
+    }
+
     public static void register(TestRunner r) {
         r.add(CAT, "hook_uncalled_method", () -> {
             // We hook a method we haven't called this session. We can't
@@ -25,16 +33,17 @@ public final class LifecycleTests {
         });
 
         r.add(CAT, "hook_after_jit_warmup", 20_000, () -> {
-            Targets t = new Targets();
-            // Warm up the target to encourage JIT compilation.
+            WarmedCaller caller = new WarmedCaller();
+            // Warm the same caller that will be checked after installation.
             int acc = 0;
-            for (int i = 0; i < 50_000; i++) acc += t.argInt(i);
+            for (int i = 0; i < 50_000; i++) acc += caller.invoke(i);
             // Use acc to prevent dead-code elimination.
             Assert.expectTrue(acc != Integer.MIN_VALUE, "guard");
             NativeBridge.installOrSkip("instance_int_arg");
             try {
-                int direct = t.argInt(7);
-                int reflected = (Integer) Targets.class.getMethod("argInt", int.class).invoke(t, 7);
+                int direct = caller.invoke(7);
+                int reflected = (Integer) Targets.class.getMethod("argInt", int.class)
+                        .invoke(caller.target, 7);
                 Assert.expectEq(Targets.SENTINEL_INT, reflected,
                                 "reflective dispatch after JIT warmup");
                 Assert.expectEq(Targets.SENTINEL_INT, direct,

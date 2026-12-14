@@ -280,10 +280,10 @@ called the original method and dispatches normally.
 ## Caveats
 
 - Compatibility is measured per ART build, not guaranteed for every model.
-  The current 68-case debug suite passed without skips on emulators at every
-  API level from 26 through 37, including an Android 17 x86_64 emulator with
-  16 KiB pages. The release suite passed 68/68 on Android 12 ARM32 and Android
-  16 ARM64 phones. The current release suite passes 68/68 on both phones and
+  The current 68-case debug suite passes without skips on emulators at API
+  26, 27, 28, 31, 35, and 37, including an Android 17 x86_64 emulator with
+  16 KiB pages, and on both physical phones. The current release suite passes
+  68/68 on the Android 12 ARM32 and Android 16 ARM64 phones and
   API 31, 35, and 37 emulators. API 26 and 27 x86 release emulators each pass
   64/68 and fail four cases involving compiled callers. API 28 x86 passes
   67/68 and fails one caller warmup case. These misses are reported as FAIL,

@@ -80,10 +80,10 @@ The API 26 and 27 release emulators each pass 64/68 and fail
 JIT cases. Oreo's JIT can inline the target despite its non-compilable flag.
 The API 28 release emulator passes 67/68 and fails `hook_after_jit_warmup`.
 A known compatibility gap is still a failed interception.
-In the full release suite on API 26, 27, and 28, reflection reaches the
-installed hook while the warmed direct caller returns the original. Running
-`hook_after_jit_warmup` alone passes on those emulators, so the full-suite
-context is required to reproduce this particular miss.
+In both the full release suite and the isolated `hook_after_jit_warmup` case
+on API 26, 27, and 28, reflection reaches the installed hook while the
+warmed direct caller returns the original. The test warms and checks the
+same caller, so it reproduces without depending on earlier suite cases.
 
 The opt-in `unhook_during_active_caller` stress case is excluded from normal
 runs. It passed on both physical phones and selected emulators when ART's
