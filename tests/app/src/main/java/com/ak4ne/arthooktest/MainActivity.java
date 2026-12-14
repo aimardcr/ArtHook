@@ -143,6 +143,7 @@ public class MainActivity extends AppCompatActivity {
         switch (st) {
             case PASS: return 0xFF0F7B0F;
             case FAIL: return 0xFFB00020;
+            case TIMEOUT: return 0xFFB00020;
             case SKIP: return 0xFF8A6D00;
             default:   return Color.BLACK;
         }

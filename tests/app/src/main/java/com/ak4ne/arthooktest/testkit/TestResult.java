@@ -1,7 +1,7 @@
 package com.ak4ne.arthooktest.testkit;
 
 public final class TestResult {
-    public enum Status { PASS, FAIL, SKIP }
+    public enum Status { PASS, FAIL, SKIP, TIMEOUT }
 
     public final String category;
     public final String name;

@@ -66,12 +66,13 @@ public class HookSuiteTest {
         }
         TestRunner.Summary s = r.run(selected, null);
 
-        // Embed each FAIL/SKIP reason in the assertion message so it lands in the JUnit HTML report.
+        // Embed each failure and skip reason in the assertion message.
         StringBuilder sb = new StringBuilder(
                 "arthook suite (pass=" + s.pass + " fail=" + s.fail + " skip=" + s.skip + ")");
         for (TestResult t : s.results) {
-            if (t.status == TestResult.Status.FAIL)
-                sb.append("\n  FAIL ").append(t.category).append('/').append(t.name)
+            if (t.status == TestResult.Status.FAIL || t.status == TestResult.Status.TIMEOUT)
+                sb.append("\n  ").append(t.status).append(' ')
+                  .append(t.category).append('/').append(t.name)
                   .append(": ").append(t.reason);
         }
         for (TestResult t : s.results) {

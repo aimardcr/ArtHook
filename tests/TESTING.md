@@ -177,6 +177,8 @@ executed because:
    on that runtime (for example, an optional constructor hook).
 3. The device/OS combination doesn't expose the necessary surface
    (rare; not currently used).
+4. A previous case timed out. The runner stops instead of queuing more work
+   behind a worker that may still be running.
 
 SKIPs print their reason on the same line as the result and are
 counted separately from FAILs in the summary.

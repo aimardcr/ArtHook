@@ -36,7 +36,8 @@ public final class TestRunner {
             results.add(r);
             switch (r.status) {
                 case PASS: pass++; break;
-                case FAIL: fail++; break;
+                case FAIL:
+                case TIMEOUT: fail++; break;
                 case SKIP: skip++; break;
             }
         }
@@ -45,6 +46,11 @@ public final class TestRunner {
     public interface ProgressListener { void onProgress(TestResult r, int idx, int total); }
 
     private final List<Entry> tests = new ArrayList<>();
+    private final String logTag;
+
+    public TestRunner() { this(TAG); }
+
+    public TestRunner(String logTag) { this.logTag = logTag; }
 
     public void add(String category, String name, TestFn fn) {
         tests.add(new Entry(category, name, fn, 10_000));
@@ -72,10 +78,25 @@ public final class TestRunner {
         try {
             for (int i = 0; i < subset.size(); i++) {
                 Entry e = subset.get(i);
-                Log.i(TAG, "RUN test=" + e.name);
+                Log.i(logTag, "RUN test=" + e.name);
                 TestResult r = runOne(exec, e);
                 s.add(r);
                 if (listener != null) listener.onProgress(r, i, subset.size());
+                if (r.status == TestResult.Status.TIMEOUT) {
+                    // A timed-out native call may ignore interruption and keep
+                    // this worker occupied. Later cases cannot run reliably.
+                    for (int j = i + 1; j < subset.size(); j++) {
+                        Entry remaining = subset.get(j);
+                        TestResult skipped = new TestResult(
+                                remaining.category, remaining.name,
+                                TestResult.Status.SKIP,
+                                "not run after timeout in " + e.name, 0);
+                        s.add(skipped);
+                        if (listener != null)
+                            listener.onProgress(skipped, j, subset.size());
+                    }
+                    break;
+                }
             }
         } finally {
             exec.shutdownNow();
@@ -97,7 +118,7 @@ public final class TestRunner {
         } catch (TimeoutException te) {
             f.cancel(true);
             long ms = (System.nanoTime() - t0) / 1_000_000L;
-            return new TestResult(e.category, e.name, TestResult.Status.FAIL,
+            return new TestResult(e.category, e.name, TestResult.Status.TIMEOUT,
                                   "timeout after " + e.timeoutMs + "ms", ms);
         } catch (ExecutionException ee) {
             long ms = (System.nanoTime() - t0) / 1_000_000L;
@@ -124,14 +145,15 @@ public final class TestRunner {
     }
 
     private void logSummary(Summary s) {
-        Log.i(TAG, String.format("SUMMARY pass=%d fail=%d skip=%d total=%d",
+        Log.i(logTag, String.format("SUMMARY pass=%d fail=%d skip=%d total=%d",
                                  s.pass, s.fail, s.skip, s.total()));
         for (TestResult r : s.results) {
-            if (r.status == TestResult.Status.FAIL)
-                Log.i(TAG, String.format("FAIL test=%s reason=\"%s\"",
-                                         r.name, r.reason == null ? "" : r.reason));
+            if (r.status == TestResult.Status.FAIL || r.status == TestResult.Status.TIMEOUT)
+                Log.i(logTag, String.format("%s test=%s reason=\"%s\"",
+                                         r.status, r.name,
+                                         r.reason == null ? "" : r.reason));
             else if (r.status == TestResult.Status.SKIP)
-                Log.i(TAG, String.format("SKIP test=%s reason=\"%s\"",
+                Log.i(logTag, String.format("SKIP test=%s reason=\"%s\"",
                                          r.name, r.reason == null ? "" : r.reason));
         }
     }

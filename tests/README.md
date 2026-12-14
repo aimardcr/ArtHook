@@ -49,6 +49,9 @@ categories. Pass/fail signal feeds back into arthook regressions.
 - **PASS**: arthook handled the scenario correctly.
 - **FAIL**: an unmet compatibility requirement or regression; include the
   logcat line when investigating.
+- **TIMEOUT**: a failed case that did not finish within its limit. The runner
+  stops, then marks the remaining cases SKIP because the worker may still be
+  executing the timed-out call.
 - **SKIP**: scenario not exercised. See `TESTING.md` for what each skip
   reason means.
 
