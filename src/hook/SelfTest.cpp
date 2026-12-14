@@ -97,8 +97,8 @@ bool RunJavaSelfTest(JNIEnv* env) {
 
     bool passed = hook_ok && backup_ok && restored;
     if (passed) LOGI("SelfTest: Java dispatch verified on this device");
-    else LOGE("SelfTest: Java dispatch failed: hook=%d backup=%d restore=%d",
-              hook_ok, backup_ok, restored);
+    else LOGE("SelfTest: Java dispatch failed: hook=%d value=%d fired=%d backup=%d restore=%d",
+              hook_ok, hooked, g_java_hook_ran.load(), backup_ok, restored);
     return passed;
 }
 

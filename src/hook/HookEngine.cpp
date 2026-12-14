@@ -40,10 +40,12 @@ namespace {
 struct HookEntry {
     ArtMethodPtr target = nullptr;
     void* backup_storage = nullptr;
+    void* quick_proxy = nullptr;
     uint32_t original_flags = 0;
     void* original_quick_entry = nullptr;
     void* original_jni_entry = nullptr;
     TrampolinePage trampoline = {};
+    TrampolinePage quick_redirect = {};
     jclass declaring_class_ref = nullptr;  // GlobalRef pinning the class
     std::string name;
     std::string signature;
@@ -273,6 +275,7 @@ Status InstallHookLocked(
     if (name) e.name = name;
     if (signature) e.signature = signature;
     const int api_level = DeviceApiLevel();
+    const int art_generation = ArtRuntimeGeneration();
     const uint32_t dont_compile =
         api_level == 26 ? kAccCompileDontBotherOreo : kAccCompileDontBother;
     // Resolve optional ART symbols before mutators are suspended.
@@ -283,14 +286,28 @@ Status InstallHookLocked(
     // the copied method's declaring-class GcRoot during moving collections.
     // All JNI calls and allocations happen before suspending mutator threads.
     const bool needs_backup = (GetAccessFlags(target) & kAccNative) == 0;
+    // ART 14+ ProfileSaver asserts that class-owned copied methods remain
+    // non-native. Older ART uses the normal native dispatch path, which also
+    // reaches interpreter calls on Android 8-12.
+    const bool copied_default = needs_backup && (GetAccessFlags(target) & kAccDefault) &&
+                                art_generation >= 34;
     if (needs_backup) {
         e.backup_storage = AllocateTrackedBackup(env);
         if (!e.backup_storage) return Status::kOutOfMemory;
+        if (copied_default) {
+            e.quick_proxy = AllocateTrackedBackup(env);
+            if (!e.quick_proxy) return Status::kOutOfMemory;
+        }
     }
 
     e.trampoline = BuildTrampoline(replacement);
     if (!e.trampoline.entry) {
         return Status::kTrampolineAllocFailed;
+    }
+    if (e.quick_proxy) {
+        e.quick_redirect = BuildMethodRedirect(e.quick_proxy,
+                                                Layout().offset_entry_point_quick_code);
+        if (!e.quick_redirect.entry) return Status::kTrampolineAllocFailed;
     }
     if (env && declaring) {
         e.declaring_class_ref = static_cast<jclass>(env->NewGlobalRef(declaring));
@@ -336,17 +353,32 @@ Status InstallHookLocked(
                     // The backup must not be scheduled for JIT compilation.
                     SetAccessFlags(e.backup_storage, e.original_flags | dont_compile);
                 }
-                uint32_t flags = e.original_flags & ~kAccHookClearMask;
-                // Android 10-12 caches interpreter dispatch here. Android 13
-                // repurposed the bit, so only clear it on older ART.
-                if (api_level > 0 && api_level <= 32) flags &= ~kAccFastInterpreterInvoke;
-                flags |= kAccNative | dont_compile;
+                if (e.quick_proxy) {
+                    CopyArtMethod(e.quick_proxy, target);
+                    // The proxy is a class-owned native method slot. Do not
+                    // give it the copied/default flags from the target.
+                    uint32_t proxy_flags = (e.original_flags & 0xffffu) &
+                                           ~(kAccAbstract | kAccInterface);
+                    SetAccessFlags(e.quick_proxy, proxy_flags | kAccNative | dont_compile);
+                    SetEntryPointFromJni(e.quick_proxy, e.trampoline.entry);
+                    SetEntryPointFromQuickCompiledCode(e.quick_proxy,
+                                                       Layout().jni_bridge_quick_entry);
+                    SetEntryPointFromQuickCompiledCode(target, e.quick_redirect.entry);
+                    SetAccessFlags(target, e.original_flags | dont_compile);
+                } else {
+                    uint32_t flags = e.original_flags & ~kAccHookClearMask;
+                    // ART 10-12 caches interpreter dispatch here. ART 13
+                    // repurposed the bit; use ART's generation, not the OS SDK.
+                    if (art_generation > 0 && art_generation <= 32)
+                        flags &= ~kAccFastInterpreterInvoke;
+                    flags |= kAccNative | dont_compile;
 
-                SetEntryPointFromJni(target, e.trampoline.entry);
-                if (!was_native) {
-                    SetEntryPointFromQuickCompiledCode(target, Layout().jni_bridge_quick_entry);
+                    SetEntryPointFromJni(target, e.trampoline.entry);
+                    if (!was_native) {
+                        SetEntryPointFromQuickCompiledCode(target, Layout().jni_bridge_quick_entry);
+                    }
+                    SetAccessFlags(target, flags);
                 }
-                SetAccessFlags(target, flags);
             }
         }
     }
@@ -550,7 +582,8 @@ Status HookEngine::ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
         std::lock_guard<std::mutex> lk(g_mutex);
         auto it = FindNamedHookLocked(env, clazz, name, signature);
         if (it != g_hooks.end()) {
-            SetEntryPointFromJni(it->first, replacement);
+            SetEntryPointFromJni(it->second.quick_proxy ? it->second.quick_proxy : it->first,
+                                 replacement);
             ++g_generation;
             return Status::kOk;
         }
@@ -561,8 +594,10 @@ Status HookEngine::ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
         std::lock_guard<std::mutex> lk(g_mutex);
         if (g_generation != generation) continue;
         if (!target) return Status::kMethodNotFound;
-        if (g_hooks.find(target) == g_hooks.end()) return Status::kNotHooked;
-        SetEntryPointFromJni(target, replacement);
+        auto it = g_hooks.find(target);
+        if (it == g_hooks.end()) return Status::kNotHooked;
+        SetEntryPointFromJni(it->second.quick_proxy ? it->second.quick_proxy : target,
+                             replacement);
         ++g_generation;
         return Status::kOk;
     }

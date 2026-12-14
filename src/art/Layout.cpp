@@ -11,7 +11,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <cstdio>
 #include <cstring>
+#include <sys/system_properties.h>
 #include <vector>
 
 #include "art/AccessFlags.h"
@@ -76,6 +79,57 @@ bool BridgeUsable(uintptr_t cand) {
     if (interp && cand == interp) return false;
     if (resol && cand == resol) return false;
     return true;
+}
+
+void* ProbeThreadQuickEntries() {
+    void** tls = nullptr;
+#if defined(__aarch64__)
+    __asm__("mrs %0, tpidr_el0" : "=r"(tls));
+#elif defined(__arm__)
+    __asm__("mrc p15, 0, %0, c13, c0, 3" : "=r"(tls));
+#elif defined(__i386__)
+    __asm__("movl %%gs:0, %0" : "=r"(tls));
+#elif defined(__x86_64__)
+    __asm__("mov %%fs:0, %0" : "=r"(tls));
+#endif
+    uintptr_t current = tls ? reinterpret_cast<uintptr_t>(tls[7]) : 0;
+#if defined(__aarch64__)
+    current &= 0x00ffffffffffffffULL;  // Bionic heap pointer tag.
+#endif
+    void* libm = dlopen("libm.so", RTLD_NOW | RTLD_LOCAL);
+    void* cos_fn = libm ? dlsym(libm, "cos") : nullptr;
+    void* sin_fn = libm ? dlsym(libm, "sin") : nullptr;
+    void* acos_fn = libm ? dlsym(libm, "acos") : nullptr;
+    void* asin_fn = libm ? dlsym(libm, "asin") : nullptr;
+    if (!current || !cos_fn || !sin_fn || !acos_fn || !asin_fn) return nullptr;
+    FILE* maps = std::fopen("/proc/self/maps", "r");
+    if (!maps) return nullptr;
+    char line[512];
+    uintptr_t map_end = 0;
+    while (std::fgets(line, sizeof(line), maps)) {
+        unsigned long long lo = 0, hi = 0;
+        char perms[5] = {};
+        if (std::sscanf(line, "%llx-%llx %4s", &lo, &hi, perms) == 3 &&
+            current >= lo && current < hi && perms[0] == 'r') {
+            map_end = static_cast<uintptr_t>(hi);
+            break;
+        }
+    }
+    std::fclose(maps);
+    uintptr_t end = std::min(map_end, current + 16384);
+    for (uintptr_t p = current + 12 * sizeof(void*); p + 4 * sizeof(void*) <= end;
+         p += sizeof(void*)) {
+        auto* slots = reinterpret_cast<void**>(p);
+        if (slots[0] == cos_fn && slots[1] == sin_fn &&
+            slots[2] == acos_fn && slots[3] == asin_fn) {
+            const int art_generation = ArtRuntimeGeneration();
+            if (art_generation < 26 || art_generation > 37) return nullptr;
+            // AOSP quick_entrypoints_list.h: generic JNI is seven slots
+            // before Cos through ART 13, eight starting with ART 14.
+            return slots[art_generation >= 34 ? -8 : -7];
+        }
+    }
+    return nullptr;
 }
 
 // Methods of one class are stored contiguously. JNI IDs can be odd-valued
@@ -184,8 +238,9 @@ size_t DiscoverAccessFlagsOffset(JNIEnv* env, jclass object_class, size_t am_siz
 
 // Entry offsets fall out of am_size (trailing PtrSizedFields = data_,
 // quick_code). The JNI bridge (art_quick_generic_jni_trampoline, for
-// non-native hooks) is sampled from an instance native, then looked up by
-// symbol or Object native method. If all fail, hooks return kNoJniBridge.
+// non-native hooks) is sampled from an instance native, then found by symbol,
+// ART's thread quick-entry table, or Object native method. If all fail,
+// hooks return kNoJniBridge.
 struct EntryPointOffsets {
     size_t jni;
     size_t quick;
@@ -248,6 +303,14 @@ EntryPointOffsets DiscoverEntryPointOffsets(JNIEnv* env, jclass object_class, si
         out.valid = true;
         return out;
     }
+    if (void* entry = ProbeThreadQuickEntries();
+        entry && PointsIntoLibart(reinterpret_cast<uintptr_t>(entry))) {
+        out.jni_bridge = entry;
+        LOGI("entry offsets: jni=%zu quick=%zu bridge=%p (thread quick entrypoints)",
+             out.jni, out.quick, entry);
+        out.valid = true;
+        return out;
+    }
 
     static constexpr struct {
         const char* name;
@@ -282,6 +345,31 @@ EntryPointOffsets DiscoverEntryPointOffsets(JNIEnv* env, jclass object_class, si
 }
 
 }  // namespace
+
+int ArtRuntimeGeneration() {
+    static const int generation = [] {
+        char sdk[PROP_VALUE_MAX] = {};
+        if (__system_property_get("ro.build.version.sdk", sdk) <= 0) return 0;
+        int result = std::atoi(sdk);
+        FILE* mounts = std::fopen("/proc/self/mountinfo", "r");
+        if (mounts) {
+            char line[1024];
+            while (std::fgets(line, sizeof(line), mounts)) {
+                const char* at = std::strstr(line, "/apex/com.android.art@");
+                if (!at) continue;
+                at += std::strlen("/apex/com.android.art@");
+                const unsigned long long version = std::strtoull(at, nullptr, 10);
+                if (version >= 260000000ULL) {
+                    result = static_cast<int>(version / 10000000ULL);
+                }
+                break;
+            }
+            std::fclose(mounts);
+        }
+        return result;
+    }();
+    return generation;
+}
 
 const ArtMethodLayout& Layout() {
     return g_layout;

@@ -31,6 +31,10 @@ struct ArtMethodLayout {
 
 const ArtMethodLayout& Layout();
 
+// ART can be updated independently of the OS. Returns the ART generation
+// from the active APEX, or the device SDK when no versioned ART APEX exists.
+int ArtRuntimeGeneration();
+
 // Idempotent on success.
 bool DiscoverLayout(JNIEnv* env);
 
