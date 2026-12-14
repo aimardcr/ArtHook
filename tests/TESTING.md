@@ -15,21 +15,30 @@ can be installed with `adb install -r`. Run the instrumentation component
 
 ## App-only compatibility results
 
-The APKs at `1ff3e01` ran with [`-Only app_only`](README.md) on 30 emulator
-instances and two phones. Each run covered 67 cases in one process and
-excluded the separate TLS example. The first run per instance and build
-gave **2,144/2,144 in debug** and **1,950/2,144 in release**, with no skips.
-The five separate runner tests passed on all 32 instances in both builds.
+[`-Only app_only`](README.md) runs 67 cases in one process and excludes
+the separate TLS example. Both revisions covered API 26–37 and the same
+two phones, with different sets of emulators. The totals count the first
+run per target and build. Neither revision skipped any cases.
 
-**One additional API 27 x86 release run crashed.** On `OSM1.180201.023`,
-ART's Profile Saver aborted with `SIGABRT` during `concurrent_install_8_threads`.
+| Revision | Emulators | Phones | Debug passes | Release passes | [Runner checks](README.md#checking-the-test-app) per build |
+|---|---:|---:|---:|---:|---:|
+| `92e12bf` | 14 | 2 | 1,072/1,072 | 986/1,072 | 128/128 |
+| `1ff3e01` | 30 | 2 | 2,144/2,144 | 1,950/2,144 | 160/160 |
+
+All 86 release failures at `92e12bf` occurred on emulators running API
+26–30. The runner checks are separate from the compatibility totals.
+There were eight per target at `92e12bf` and five at `1ff3e01`.
+
+**One additional API 27 x86 release run at `1ff3e01` crashed.** On
+`OSM1.180201.023`, ART's Profile Saver aborted with `SIGABRT` during
+`concurrent_install_8_threads`.
 The [Android 8.1 check](https://android.googlesource.com/platform/art/+/android-8.1.0_r1/runtime/jit/profile_saver.cc#359)
 expects a zero counter on a native method. The crash log reported 11.
 There was no suite total for that run. Three immediate retries completed
 at 63/67. The cause of the counter change remains unconfirmed.
 
-The table gives release passes out of 67 per process. Ranges include
-repeat runs on the same images. A single build ID can cover both an
+The table below gives release passes out of 67 per process across both
+revisions, including repeat runs. A single build ID can cover both an
 x86-only image and an x86_64 image running a 32-bit app.
 
 | API | Emulator builds | x86 | x86_64 |
@@ -39,7 +48,8 @@ x86-only image and an x86_64 image running a 32-bit app.
 | 27 | `OSM1.180201.023` | 63, also one crash | 63 |
 | 28 | `PSR1.180720.012`, `PSR1.180720.122` | 66 | 66 |
 | 29 | `QSR1.210820.001`, `QSR1.211112.011` | 40–42 | 40–42 |
-| 30 | `RSR1.210722.013.A2`, `RSR1.240422.006` | 40 | 67 |
+| 30 | `RSR1.210722.013.A2` | 40–42 | 67 |
+| 30 | `RSR1.240422.006` | 40 | 67 |
 | 31–32 | `SE1A.220826.006.A1`, `SE1B.240122.005` | Untested | 67 |
 | 33–34 | `TE1A.240213.009`, `UE1A.230829.050` | Untested | 67 |
 | 35 | `AE3A.240806.043` with 4 KiB and 16 KiB pages | Untested | 67 |
@@ -48,6 +58,10 @@ x86-only image and an x86_64 image running a 32-bit app.
 
 Both phones passed 67/67 in release on 4 KiB pages. The Moto G Pure ran
 API 31 with `armeabi-v7a`. The 2409FPCC4G ran API 36 with `arm64-v8a`.
+
+On API 30 build `RSR1.210722.013.A2`, three release runs at `92e12bf`
+passed 42, 40 and 40 cases in x86 and all 67 each time in x86_64.
+The installed app and test APK hashes matched across all six runs.
 
 On API 26 and 27, both warm-up cases and both concurrent caller checks
 failed individually on the dual-ABI images. On API 28 only
