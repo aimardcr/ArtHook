@@ -44,10 +44,15 @@ process bitness, page size in bytes and counts for the selected cases. The
 script exits nonzero if any case fails or skips, or if results are missing.
 It does not write a matrix report into the repository.
 
-ADB can list a device while Android is still starting. The matrix waits up
-to 120 seconds for boot completion and the package, activity and window
-services. During a framework restart, package and activity can respond
-before the settings provider is ready for an APK install. Android's
+Automatic discovery selects devices that ADB lists as `device`. If you
+select an emulator with `-Serials` while it is listed as `offline`, the
+matrix waits for ADB to connect. An unknown serial or an unauthorized
+device fails immediately.
+
+The default 240-second wait covers the ADB connection, Android boot and
+the package, activity and window services. During a framework restart,
+package and activity can respond before the settings provider is ready
+for an APK install. Android's
 [`SystemServer`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r2/services/java/com/android/server/SystemServer.java)
 publishes the window service after installing system providers.
 

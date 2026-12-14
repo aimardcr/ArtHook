@@ -7,7 +7,7 @@ param(
     [ValidatePattern('^[a-zA-Z0-9_]+$')]
     [string]$Only,
     [ValidateRange(0, 1800)]
-    [int]$BootWaitSeconds = 120,
+    [int]$BootWaitSeconds = 240,
     [switch]$SkipBuild
 )
 
@@ -71,9 +71,15 @@ function Wait-AndroidRuntime {
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     do {
         $boot = Invoke-Adb $Serial @('shell', 'getprop', 'sys.boot_completed')
-        if ($boot.ExitCode -ne 0) { return "ADB unavailable on $Serial. $($boot.Output)" }
         $pending = 'Android boot'
-        if ($boot.Output.Trim() -eq '1') {
+        if ($boot.ExitCode -ne 0) {
+            # ADB registers a newly started emulator as offline before the
+            # guest accepts shell commands. Other errors need attention.
+            if ($boot.Output -notmatch '(?m)^(?:adb(?:\.exe)?: )?(?:error: )?device offline\r?$') {
+                return "ADB unavailable on $Serial. $($boot.Output)"
+            }
+            $pending = 'ADB connection (device offline)'
+        } elseif ($boot.Output.Trim() -eq '1') {
             $pending = $null
             # Package and activity can both respond before the settings
             # provider is usable. SystemServer publishes window afterwards.
@@ -119,13 +125,14 @@ $results = @()
 foreach ($serial in $Serials) {
     Write-Host "Testing $Variant on $serial"
     $readyError = Wait-AndroidRuntime $serial
-    $model = (Invoke-Adb $serial @('shell', 'getprop', 'ro.product.model')).Output.Trim()
-    $api = (Invoke-Adb $serial @('shell', 'getprop', 'ro.build.version.sdk')).Output.Trim()
+    $model = $api = $null
     $loadedAbi = $bits = $pageBytes = $passed = $failed = $skipped = $null
 
     $serverBefore = $null
     $appInstall = $null
     if (-not $readyError) {
+        $model = (Invoke-Adb $serial @('shell', 'getprop', 'ro.product.model')).Output.Trim()
+        $api = (Invoke-Adb $serial @('shell', 'getprop', 'ro.build.version.sdk')).Output.Trim()
         $serverBefore = Get-AndroidSystemServerPid $serial
         $appInstall = Invoke-Adb $serial ($installArgs + $appApk)
     }
