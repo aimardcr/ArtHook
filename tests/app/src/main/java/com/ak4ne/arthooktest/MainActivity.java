@@ -6,8 +6,6 @@ import android.content.Context;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.text.SpannableStringBuilder;
 import android.text.style.ForegroundColorSpan;
 import android.view.View;
@@ -37,8 +35,6 @@ import com.ak4ne.arthooktest.tests.ModifierTests;
 import com.ak4ne.arthooktest.tests.ResourceTests;
 import com.ak4ne.arthooktest.tests.SslBypassTests;
 
-import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -50,7 +46,8 @@ public class MainActivity extends AppCompatActivity {
     private TextView      log;
     private ScrollView    logScroll;
     private final SpannableStringBuilder logBuffer = new SpannableStringBuilder();
-    private final Handler ui = new Handler(Looper.getMainLooper());
+    private ManualRun displayedRun;
+    private int displayedResults;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -109,6 +106,8 @@ public class MainActivity extends AppCompatActivity {
                    + ", API " + Build.VERSION.SDK_INT, Color.DKGRAY);
         appendLine("registered " + runner.entries().size() + " tests across "
                    + categoriesInOrder().size() + " categories.", Color.DKGRAY);
+        refreshLog();
+        ManualRun.state().observe(this, this::showRun);
     }
 
     private Set<String> categoriesInOrder() {
@@ -118,25 +117,34 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void runAsync(List<TestRunner.Entry> entries) {
-        clearLog();
-        appendLine("running " + entries.size() + " tests…", Color.BLUE);
-        summary.setText("running…");
+        if (!ManualRun.start(runner, entries))
+            Toast.makeText(this, "The previous test is still running", Toast.LENGTH_SHORT).show();
+    }
 
-        Thread t = new Thread(() -> {
-            TestRunner.Summary s = runner.run(entries,
-                    (r, idx, total) -> ui.post(() -> {
-                        int color = colorFor(r.status);
-                        appendLine(String.format("[%s] %s/%s (%dms)%s",
-                                r.status, r.category, r.name, r.durationMs,
-                                r.reason == null ? "" : " , " + r.reason), color);
-                    }));
-            ui.post(() -> {
-                summary.setText(String.format("%d/%d passed  •  %d failed  •  %d skipped",
+    private void showRun(ManualRun run) {
+        boolean newRun = displayedRun != run;
+        if (newRun) {
+            displayedRun = run;
+            displayedResults = 0;
+            logBuffer.clear();
+            appendLine("running " + run.total + " tests…", Color.BLUE);
+        }
+        if (newRun || displayedResults < run.results.size()) {
+            while (displayedResults < run.results.size()) {
+                TestResult result = run.results.get(displayedResults++);
+                appendLine(result.toString(), colorFor(result.status));
+            }
+            refreshLog();
+        }
+        TestRunner.Summary s = run.summary;
+        if (!newRun && s == null) return;
+        findViewById(R.id.btn_run_all).setEnabled(s != null);
+        GridLayout categories = findViewById(R.id.cat_buttons);
+        for (int i = 0; i < categories.getChildCount(); i++)
+            categories.getChildAt(i).setEnabled(s != null);
+        summary.setText(s == null ? "running…" :
+                String.format("%d/%d passed  •  %d failed  •  %d skipped",
                         s.pass, s.total(), s.fail, s.skip));
-            });
-        }, "arthook-test-driver");
-        t.setDaemon(true);
-        t.start();
     }
 
     private int colorFor(TestResult.Status st) {
@@ -149,16 +157,14 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void clearLog() {
-        logBuffer.clear();
-        log.setText("");
-    }
-
     private void appendLine(String s, int color) {
         int start = logBuffer.length();
         logBuffer.append(s).append('\n');
         logBuffer.setSpan(new ForegroundColorSpan(color), start, logBuffer.length(),
                           android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    private void refreshLog() {
         log.setText(logBuffer);
         logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
     }

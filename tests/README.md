@@ -22,6 +22,10 @@ categories. Pass/fail signal feeds back into arthook regressions.
    - Per-category buttons run a single category.
    - **Copy results** copies the on-screen log to the clipboard.
 
+   Only one manual run can use the process at a time. Rotating the screen
+   preserves progress and results while the process stays alive. If a timed-out
+   case keeps running, the app rejects another run until that worker exits.
+
 4. To scrape results from `adb logcat`:
 
        adb logcat -s arthook-test:I arthook:I

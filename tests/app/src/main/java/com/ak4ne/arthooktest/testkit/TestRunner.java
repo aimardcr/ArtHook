@@ -48,6 +48,7 @@ public final class TestRunner {
 
     private final List<Entry> tests = new ArrayList<>();
     private final String logTag;
+    private volatile ExecutorService lastWorker;
 
     public TestRunner() { this(TAG); }
 
@@ -63,6 +64,12 @@ public final class TestRunner {
 
     public List<Entry> entries() { return tests; }
 
+    /** A cancelled native call can outlive the summary returned by run(). */
+    public boolean hasActiveWorker() {
+        ExecutorService worker = lastWorker;
+        return worker != null && !worker.isTerminated();
+    }
+
     public List<Entry> byCategory(String c) {
         List<Entry> out = new ArrayList<>();
         for (Entry e : tests) if (e.category.equals(c)) out.add(e);
@@ -76,6 +83,7 @@ public final class TestRunner {
             t.setDaemon(true);
             return t;
         });
+        lastWorker = exec;
         try {
             for (int i = 0; i < subset.size(); i++) {
                 Entry e = subset.get(i);
