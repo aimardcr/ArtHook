@@ -16,18 +16,22 @@ can be installed with `adb install -r`. Run the instrumentation component
 ## App-only compatibility results
 
 [`-Only app_only`](README.md) runs 67 cases in one process and excludes
-the separate TLS example. Both revisions covered API 26–37 and the same
-two phones, with different sets of emulators. The totals count the first
-run per target and build. Neither revision skipped any cases.
+the separate TLS example. Each revision covered API 26–37 and the same
+two phones. The totals count the first run per target and build. No cases
+were skipped.
 
-| Revision | Emulators | Phones | Debug passes | Release passes | [Runner checks](README.md#checking-the-test-app) per build |
+| Revision | Emulators | Phones | Debug passes | Release passes | [Runner checks](README.md#checking-the-test-app) |
 |---|---:|---:|---:|---:|---:|
-| `92e12bf` | 14 | 2 | 1,072/1,072 | 986/1,072 | 128/128 |
-| `1ff3e01` | 30 | 2 | 2,144/2,144 | 1,950/2,144 | 160/160 |
+| `222dddf` | 14 | 2 | 1,072/1,072 | 984/1,072 | 128/128 in release |
+| `92e12bf` | 14 | 2 | 1,072/1,072 | 986/1,072 | 128/128 per build |
+| `1ff3e01` | 30 | 2 | 2,144/2,144 | 1,950/2,144 | 160/160 per build |
 
-All 86 release failures at `92e12bf` occurred on emulators running API
-26–30. The runner checks are separate from the compatibility totals.
-There were eight per target at `92e12bf` and five at `1ff3e01`.
+At `222dddf`, the matrix verified the installed build type for both APKs.
+The [Java controls](README.md#checking-the-original-java-methods) passed
+48/48 in each build. The app-only suite still reported 88 release assertion
+failures on six emulator configurations at API 26–30. The two fewer passes
+compared with `92e12bf` were on API 30 x86, within its observed range.
+The controls and runner checks are separate from the compatibility totals.
 
 **One additional API 27 x86 release run at `1ff3e01` crashed.** On
 `OSM1.180201.023`, ART's Profile Saver aborted with `SIGABRT` during
@@ -37,7 +41,7 @@ expects a zero counter on a native method. The crash log reported 11.
 There was no suite total for that run. Three immediate retries completed
 at 63/67. The cause of the counter change remains unconfirmed.
 
-The table below gives release passes out of 67 per process across both
+The table below gives release passes out of 67 per process across all
 revisions, including repeat runs. A single build ID can cover both an
 x86-only image and an x86_64 image running a 32-bit app.
 
