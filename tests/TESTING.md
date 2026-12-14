@@ -39,7 +39,7 @@ can be installed with `adb install -r`. Run the instrumentation component
 |---|---|
 | `synchronized_method` | Hook intercepts and `Thread.holdsLock(receiver)` is true inside the replacement; original behavior returns after unhook. |
 | `final_method` | Final on the method itself (not the class). |
-| `abstract_method_graceful` | Abstract method has no real implementation. Either arthook refuses the install (any non-zero status) or the install is a no-op (abstract slot isn't directly invoked through any concrete subclass's vtable). **PASS = no crash, regardless of which path.** |
+| `abstract_method_graceful` | Abstract method has no callable body. ArtHook returns `kUnsupportedTarget`; the concrete subclass override still runs normally. |
 | `native_registered_via_register_natives` | Native method explicitly bound by `RegisterNatives`. Hook replaces the JNI binding; backup is the original C function pointer. |
 | `native_lazy_before_first_call` | Unbound JNI lookup stub is rejected as a backup without modifying the method. A hook without backup works before binding; after unhook and normal resolution, a requested backup invokes the original JNI function. |
 | `interface_default_method` | Java 8 interface `default` method on a concrete implementer. Verifies direct dispatch, backup invocation, restoration, and backup invocation after unhook. |
@@ -142,7 +142,7 @@ object/null/large-string/array shapes.
 | `initialize_twice_is_ok` | Second `arthook::Initialize(env)` returns `kOk` (idempotent). |
 | `verify_after_initialize` | A later `Initialize(env, true)` reruns the device self-test and returns `kOk`. The test app also uses verified initialization at library load. |
 | `hook_before_initialize` | JNI_OnLoad records a Hook call before Initialize; the suite checks it returns `kNotInitialized`. |
-| `hook_abstract_method` | Same as the Modifier-category variant. Mustn't crash. |
+| `hook_abstract_method` | Requires `kUnsupportedTarget` rather than a misleading successful install. |
 
 ## Resources
 

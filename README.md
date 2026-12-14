@@ -295,6 +295,8 @@ called the original method and dispatches normally.
   JNI implementation. Requesting a backup for such a method returns
   `kUnsupportedTarget` without changing it. Hook it with `backup_out == nullptr`,
   or let ART resolve it with a normal call before requesting the backup.
+- Abstract method slots have no callable body and return `kUnsupportedTarget`.
+  Hook the concrete implementation that receives the calls instead.
 - On Android 11+ default ART builds `jmethodID` is `(index << 1) | 1` (the
   `kSwapablePointer` JNI-IDs mode), not a direct `ArtMethod*`. We
   transparently round-trip through `env->ToReflectedMethod` and read the
