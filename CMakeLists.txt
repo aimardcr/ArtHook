@@ -49,9 +49,9 @@ target_include_directories(arthook
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
+# Keep the NDK toolchain's default stack protection flags.
 target_compile_options(arthook PRIVATE
     -Wall -Wextra
-    -fno-stack-protector
     -fvisibility=hidden
     -fvisibility-inlines-hidden
 )
