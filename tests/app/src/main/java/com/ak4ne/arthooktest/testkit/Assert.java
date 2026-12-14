@@ -36,13 +36,14 @@ public final class Assert {
     }
 
     public static void expectEq(double expected, double actual, double eps, String msg) {
-        if (Math.abs(expected - actual) > eps)
-            throw new AssertionError(msg + ": expected " + expected + " got " + actual);
+        // A NaN difference satisfies neither > nor <=. Require a positive match.
+        if (Double.compare(expected, actual) == 0 || Math.abs(expected - actual) <= eps) return;
+        String prefix = msg == null ? "" : msg + ": ";
+        throw new AssertionError(prefix + "expected " + expected + " got " + actual);
     }
 
     public static void expectEq(double expected, double actual, double eps) {
-        if (Math.abs(expected - actual) > eps)
-            throw new AssertionError("expected " + expected + " got " + actual);
+        expectEq(expected, actual, eps, null);
     }
 
     public static void expectEq(Object expected, Object actual, String msg) {
