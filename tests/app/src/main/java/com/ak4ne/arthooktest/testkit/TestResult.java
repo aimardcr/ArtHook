@@ -18,8 +18,8 @@ public final class TestResult {
     }
 
     @Override public String toString() {
-        return String.format("[%s] %s/%s (%dms)%s",
-                status, category, name, durationMs,
-                reason == null ? "" : ", " + reason);
+        // Copied logs should use the same decimal digits on every device.
+        return "[" + status + "] " + category + "/" + name + " (" + durationMs + "ms)"
+                + (reason == null ? "" : ", " + reason);
     }
 }

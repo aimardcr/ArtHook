@@ -118,7 +118,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void runAsync(List<TestRunner.Entry> entries) {
         if (!ManualRun.start(runner, entries))
-            Toast.makeText(this, "The previous test is still running", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.test_still_running, Toast.LENGTH_SHORT).show();
     }
 
     private void showRun(ManualRun run) {
@@ -142,9 +142,8 @@ public class MainActivity extends AppCompatActivity {
         GridLayout categories = findViewById(R.id.cat_buttons);
         for (int i = 0; i < categories.getChildCount(); i++)
             categories.getChildAt(i).setEnabled(s != null);
-        summary.setText(s == null ? "running…" :
-                String.format("%d/%d passed  •  %d failed  •  %d skipped",
-                        s.pass, s.total(), s.fail, s.skip));
+        summary.setText(s == null ? getString(R.string.running) :
+                getString(R.string.test_summary, s.pass, s.total(), s.fail, s.skip));
     }
 
     private int colorFor(TestResult.Status st) {
@@ -173,7 +172,7 @@ public class MainActivity extends AppCompatActivity {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("arthook-test results", log.getText()));
-            Toast.makeText(this, "results copied", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.results_copied, Toast.LENGTH_SHORT).show();
         }
     }
 }

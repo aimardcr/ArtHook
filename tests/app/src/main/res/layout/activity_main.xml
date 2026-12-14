@@ -10,7 +10,7 @@
         android:id="@+id/summary"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="No tests run yet"
+        android:text="@string/no_tests_yet"
         android:textStyle="bold"
         android:padding="6dp"
         android:textSize="14sp" />
@@ -25,14 +25,14 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Run all" />
+            android:text="@string/run_all" />
 
         <Button
             android:id="@+id/btn_copy"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Copy results" />
+            android:text="@string/copy_results" />
     </LinearLayout>
 
     <GridLayout
