@@ -367,6 +367,9 @@ libraries, a port of Maurizio Siddu's `frida_multiple_unpinning` script.
 It demonstrates the recommended consumption pattern (deferred init via a
 worker thread to avoid the early-startup GC race) and uses the shared
 prebuilt `arthook` static lib from [`examples/arthook/`](examples/arthook).
+Those prebuilt archives are older snapshots and do not include all fixes in
+the current source tree. Example results do not establish compatibility of
+the current library, or vice versa.
 
 ## Contributing
 

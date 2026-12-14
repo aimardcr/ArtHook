@@ -114,12 +114,10 @@ Status ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
 Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* signature, jmethodID backup);
 
-// Force a NON-NATIVE method to run in the interpreter so already-compiled or
-// inlined callers re-dispatch through it. Opt-in mitigation for the AOT/JIT
-// inline gap: to make a hooked method fire from a caller that inlined it,
-// Deoptimize the CALLER (the hooked method itself is refused with
-// kAlreadyHooked). Best-effort and not sticky; returns kDeoptUnavailable when
-// the needed libart symbol is stripped.
+// Set a NON-NATIVE method's interpreter entry point. This does not invalidate
+// existing compiled callers, inlined copies, or active compiled frames. The
+// hooked method itself is refused with kAlreadyHooked. Best-effort and not
+// sticky; returns kDeoptUnavailable when no usable ART entry point is found.
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature);
 
 // Restore the original. Backup storage remains valid. For a non-native target,
