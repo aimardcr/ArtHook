@@ -9,6 +9,8 @@ public final class NativeBridge {
 
     public static native int    installHook(String testKey);
     public static native int    installHookOnReflected(String testKey, java.lang.reflect.Method m);
+    public static native int    installDefaultDirect();
+    public static native int    uninstallDefaultDirect();
     public static native int    uninstallHook(String testKey);
     public static native boolean toggleIntPassthrough(boolean passthrough);
     public static native int    replaceDefaultHook();
@@ -19,6 +21,7 @@ public final class NativeBridge {
     // returns this for a non-native target when no JNI bridge was captured on
     // this device, so non-native hooks can't work here.
     public static final int STATUS_NO_JNI_BRIDGE = 9;
+    public static final int STATUS_ALREADY_HOOKED = 5;
     public static final int STATUS_UNSUPPORTED_TARGET = 15;
 
     public static native int    fireCount(String testKey);

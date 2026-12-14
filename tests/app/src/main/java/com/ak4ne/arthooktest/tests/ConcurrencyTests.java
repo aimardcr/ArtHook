@@ -26,6 +26,75 @@ public final class ConcurrencyTests {
             }
         });
 
+        r.add(CAT, "concurrent_same_default_install", 30_000, () -> {
+            int probe = NativeBridge.installDefaultDirect();
+            if (probe == NativeBridge.STATUS_NO_JNI_BRIDGE)
+                Assert.skip("JNI bridge unavailable for default method");
+            Assert.expectEq(0, probe, "probe install");
+            Assert.expectEq(0, NativeBridge.uninstallDefaultDirect(), "probe unhook");
+
+            final int threads = 8;
+            for (int round = 0; round < 10; ++round) {
+                CountDownLatch start = new CountDownLatch(1);
+                CountDownLatch done = new CountDownLatch(threads);
+                AtomicInteger installed = new AtomicInteger();
+                AtomicInteger already = new AtomicInteger();
+                AtomicInteger other = new AtomicInteger();
+                for (int i = 0; i < threads; ++i) {
+                    new Thread(() -> {
+                        try {
+                            start.await();
+                            int status = NativeBridge.installDefaultDirect();
+                            if (status == 0) installed.incrementAndGet();
+                            else if (status == NativeBridge.STATUS_ALREADY_HOOKED)
+                                already.incrementAndGet();
+                            else other.incrementAndGet();
+                        } catch (InterruptedException error) {
+                            other.incrementAndGet();
+                            Thread.currentThread().interrupt();
+                        } finally {
+                            done.countDown();
+                        }
+                    }, "default-install-" + i).start();
+                }
+                start.countDown();
+                if (!done.await(25, TimeUnit.SECONDS))
+                    throw new AssertionError("same-target installers stuck");
+                try {
+                    Assert.expectEq(1, installed.get(), "single install round " + round);
+                    Assert.expectEq(threads - 1, already.get(),
+                            "already hooked round " + round);
+                    Assert.expectEq(0, other.get(), "unexpected status round " + round);
+                    Assert.expectEq(Targets.SENTINEL_STRING,
+                            new Targets.UsesDefault().defaultGreet(), "hooked round " + round);
+                } finally {
+                    Assert.expectEq(0, NativeBridge.uninstallDefaultDirect(),
+                            "unhook round " + round);
+                }
+                Assert.expectEq("default-greet", new Targets.UsesDefault().defaultGreet(),
+                        "restored round " + round);
+            }
+        });
+
+        r.add(CAT, "lookup_class_init_reenters_from_child", 30_000, () -> {
+            NativeBridge.installOrSkip("instance_int_arg");
+            try {
+                NativeBridge.installOrSkip("reentrant_init");
+                try {
+                    Assert.expectTrue(Targets.ReentrantInit.childFinishedDuringInit,
+                            "class initializer's child was blocked in ArtHook");
+                    Assert.expectEq(0, Targets.ReentrantInit.childStatus,
+                            "child callback replacement");
+                    Assert.expectEq(Targets.SENTINEL_STRING,
+                            new Targets.ReentrantInit().value(), "outer hook");
+                } finally {
+                    Assert.expectEq(0, NativeBridge.uninstallHook("reentrant_init"));
+                }
+            } finally {
+                Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"));
+            }
+        });
+
         r.add(CAT, "unhook_not_hooked", () -> {
             int rc = NativeBridge.uninstallHook("instance_int_arg");
             Assert.expectTrue(rc != 0, "unhooking a method that's not hooked should error");

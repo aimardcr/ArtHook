@@ -1,5 +1,6 @@
 package com.ak4ne.arthooktest;
 
+import com.ak4ne.arthooktest.testkit.NativeBridge;
 import java.util.concurrent.atomic.AtomicInteger;
 
 // Methods hooked by the test suite. Hooks return the SENTINEL_* values so
@@ -91,6 +92,30 @@ public final class Targets {
         default String defaultGreet() { return "default-greet"; }
     }
     public static class UsesDefault implements DefaultGreeter {}
+    public static class CallbackSwapTask implements Runnable {
+        public volatile int status = 99;
+        @Override public void run() {
+            status = NativeBridge.toggleIntPassthrough(true) ? 0 : 1;
+        }
+    }
+    public static class ReentrantInit {
+        public static volatile boolean childFinishedDuringInit;
+        public static volatile int childStatus = 99;
+        static {
+            CallbackSwapTask task = new CallbackSwapTask();
+            Thread child = new Thread(task, "hook-from-clinit");
+            child.setDaemon(true);
+            child.start();
+            try {
+                child.join(10_000);
+                childFinishedDuringInit = !child.isAlive();
+                childStatus = task.status;
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        public String value() { return "init-original"; }
+    }
     public static class DefaultChild extends UsesDefault {}
     public interface FirstDefault {
         default String firstDefault() { return "first-default"; }

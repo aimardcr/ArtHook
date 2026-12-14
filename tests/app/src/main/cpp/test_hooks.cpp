@@ -563,6 +563,11 @@ const Spec kSpecs[] = {
      "defaultGreet",
      "()Ljava/lang/String;",
      reinterpret_cast<void*>(&Hook_interface_default)},
+    {"reentrant_init",
+     "com/ak4ne/arthooktest/Targets$ReentrantInit",
+     "value",
+     "()Ljava/lang/String;",
+     reinterpret_cast<void*>(&Hook_interface_default)},
     {"interface_default_inherited",
      "com/ak4ne/arthooktest/Targets$DefaultChild",
      "defaultGreet",
@@ -779,6 +784,27 @@ JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_installHo
         if (!TargetIsNative(*sp)) st.backup_jm = reinterpret_cast<jmethodID>(st.backup);
     }
     return static_cast<jint>(s);
+}
+
+JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_installDefaultDirect(
+    JNIEnv* env, jclass) {
+    jclass clazz = env->FindClass("com/ak4ne/arthooktest/Targets$UsesDefault");
+    if (!clazz) return static_cast<jint>(arthook::Status::kMethodNotFound);
+    arthook::Status status = arthook::Hook(
+        env, clazz, "defaultGreet", "()Ljava/lang/String;",
+        reinterpret_cast<void*>(&Hook_interface_default), nullptr);
+    env->DeleteLocalRef(clazz);
+    return static_cast<jint>(status);
+}
+
+JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_uninstallDefaultDirect(
+    JNIEnv* env, jclass) {
+    jclass clazz = env->FindClass("com/ak4ne/arthooktest/Targets$UsesDefault");
+    if (!clazz) return static_cast<jint>(arthook::Status::kMethodNotFound);
+    arthook::Status status = arthook::Unhook(
+        env, clazz, "defaultGreet", "()Ljava/lang/String;");
+    env->DeleteLocalRef(clazz);
+    return static_cast<jint>(status);
 }
 
 JNIEXPORT jint JNICALL Java_com_ak4ne_arthooktest_testkit_NativeBridge_uninstallHook(JNIEnv* env,
