@@ -243,10 +243,14 @@ consume additional pages.
 
 ## Threading
 
-`Initialize`, `Hook`, `HookReflected`, and `Unhook` take a single global
-mutex. `Hook` and `Unhook` also drain ART's JIT compiler and suspend mutator
-threads while changing the target's method fields. If either ART helper is
-unavailable, the operation returns an error without changing the target.
+Method edits and hook records are serialized. JNI lookup runs outside that
+lock because it can initialize a class and execute app code. If another
+thread installs the same named hook during lookup, `Hook()` returns
+`kAlreadyHooked`. Operations that must resolve a reflected install retry
+when hook state changes. `Hook` and `Unhook` also drain ART's JIT compiler
+and suspend mutator threads while changing the target's method fields. If
+either ART helper is unavailable, the operation returns an error without
+changing the target.
 
 For a non-native target, a call already in progress can retain the native JNI
 dispatch decision after the method is restored to Java. Repeatedly unhooking
@@ -271,12 +275,10 @@ called the original method and dispatches normally.
 ## Caveats
 
 - Compatibility is measured per ART build, not guaranteed for every model.
-  The current 65-case suite passed without skips on emulators at every API
-  level from 26 through 36. The preceding 64-case suite also passed on
-  Android 12 ARM32 and Android 16 ARM64 phones; the phones were unavailable
-  for the newest reflected-default test. Concurrent `Unhook` remains unsafe
-  as described above. Unknown OEM builds may return `kNoJniBridge` for
-  non-native hooks.
+  The current 67-case suite passed without skips on emulators at every API
+  level from 26 through 36, plus Android 12 ARM32 and Android 16 ARM64
+  phones. Concurrent `Unhook` remains unsafe as described above. Unknown
+  OEM builds may return `kNoJniBridge` for non-native hooks.
 - On Android 11+ default ART builds `jmethodID` is `(index << 1) | 1` (the
   `kSwapablePointer` JNI-IDs mode), not a direct `ArtMethod*`. We
   transparently round-trip through `env->ToReflectedMethod` and read the
@@ -294,7 +296,9 @@ called the original method and dispatches normally.
   the copied method before patching it, including copies inherited from a
   superclass. A reflected interface method alone does not identify the
   implementing class, so `HookReflected()` returns `kUnsupportedTarget`.
-  Unknown ART layouts can still differ; verify on the target build.
+  If the copied method cannot be validated, `Hook()` returns
+  `kMethodNotFound`. Unknown ART layouts can still differ; verify on the
+  target build.
 - Raw non-native backup IDs refer to class-owned method slots. ART visits
   those slots during moving GC. `RefreshBackup()` remains as a validation API
   for installed hooks; callers no longer need it for GC safety. Backup slots
@@ -304,7 +308,7 @@ called the original method and dispatches normally.
 
 ## Test app
 
-A comprehensive test suite lives under [`tests/`](tests), 65 tests across
+A comprehensive test suite lives under [`tests/`](tests), 67 tests across
 10 categories (method kinds, modifiers, concurrency, backup, args,
 lifecycle, failure, resources, diagnostics, SSL). Open it as an Android
 Studio project, run on a device/emulator with API 26+, tap **Run all**.

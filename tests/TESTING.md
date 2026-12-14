@@ -50,6 +50,8 @@ vtable method on a given device.
 | `double_hook_returns_already_hooked` | Two `installHook` on the same {class,name,sig} → second returns `kAlreadyHooked` (status 5). |
 | `unhook_not_hooked` | Unhook on a method that isn't hooked → `kNotHooked` (status 6). |
 | `hook_unhook_hook_again` | Hook–unhook–hook cycle three times. Verifies state machine doesn't leak. |
+| `concurrent_same_default_install` | Eight threads race to hook the same copied interface default for ten rounds; exactly one succeeds each round and the other seven receive `kAlreadyHooked`. |
+| `lookup_class_init_reenters_from_child` | JNI lookup initializes a class whose initializer waits for a child thread to replace another hook's callback. Detects a global lifecycle lock held across app code. |
 | `concurrent_invoke_8x10000` | 8 threads × 10 000 invocations of a hooked method = 80 000 fires expected. No missed hooks, no crashes. |
 | `concurrent_install_8_threads` | 8 threads each install + uninstall their own (distinct) hook 50 times. Installation path is mutex-serialized; checking the mutex doesn't deadlock. |
 | `jit_warmup_during_hook_install` | A second thread repeatedly invokes a method during JIT warmup while the hook is installed. The thread exits before unhook, avoiding ART's known in-flight JNI dispatch path. |
