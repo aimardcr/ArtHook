@@ -36,6 +36,10 @@ public class HookSuiteTest {
 
     @Test
     public void runArtHookSuite() {
+        Bundle args = InstrumentationRegistry.getArguments();
+        String only = args.getString("only");
+        boolean appOnly = "app_only".equals(only);
+
         TestRunner r = new TestRunner();
         MethodKindTests.register(r);
         ModifierTests.register(r);
@@ -46,12 +50,10 @@ public class HookSuiteTest {
         LifecycleTests.register(r);
         FailureTests.register(r);
         ResourceTests.register(r);
-        SslBypassTests.register(r);
+        if (!appOnly) SslBypassTests.register(r);
         DiagnosticTests.register(r);
 
         List<TestRunner.Entry> selected = r.entries();
-        Bundle args = InstrumentationRegistry.getArguments();
-        String only = args.getString("only");
         // Keep the original instrumentation selector working for existing scripts.
         if ("trampoline_pages_free_after_unhook".equals(only))
             only = ResourceTests.ACTIVE_HOOK_COUNT;
@@ -68,7 +70,7 @@ public class HookSuiteTest {
         if ("long_lived_copied_default".equals(only))
             ModifierTests.registerLongLivedCopiedDiagnostic(r);
         if ("backup_holder_growth".equals(only)) ResourceTests.registerHolderGrowth(r);
-        if (only != null && !only.isEmpty()) {
+        if (!appOnly && only != null && !only.isEmpty()) {
             selected = new ArrayList<>();
             for (TestRunner.Entry entry : r.entries()) {
                 if (entry.name.equals(only)) selected.add(entry);

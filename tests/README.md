@@ -56,8 +56,15 @@ Set `-BootWaitSeconds 0` to check once. When ADB exposes the process ID of
 to be present when the run ends. A later system restart can still go
 undetected.
 
-Use `-Only` to run one named case. This example selects the 32-bit build on
-an emulator that supports both x86 and x86_64.
+Use `-Only app_only` to run the 67 app and runtime checks together in one
+process. This selection excludes the separate TLS example. The default
+suite still has 68 cases. Both selections fail on any missed or skipped
+case.
+
+    .\run-matrix.ps1 -Variant release -Only app_only
+
+Pass a single case name to `-Only` to isolate it. This example selects the
+32-bit build on an emulator that supports both x86 and x86_64.
 
     .\run-matrix.ps1 -Serials emulator-5568 -Abi x86 -Only print_layout_and_device
 
