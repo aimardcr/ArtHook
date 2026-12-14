@@ -52,7 +52,8 @@ vtable method on a given device.
 `long_lived_copied_default` is an opt-in destructive diagnostic. It keeps a
 copied interface default hooked for eight seconds. ART's Profile Saver can
 abort the process while that copied method is marked native. This reproduced
-on the Android 12 ARM32 phone. Run it only on a disposable process until the
+on the Android 12 ARM32 phone and an Android 17 x86_64 emulator with 16 KiB
+pages. Run it only on a disposable process until the
 copied-method hook backend is fixed.
 
 ## Concurrency
