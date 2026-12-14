@@ -19,3 +19,16 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
         arthook::arthook
         android
         log)
+
+# Exercise the same link interface as an external app. A passing run on a
+# 4 KiB phone alone would miss a regression in the 64-bit ELF alignment.
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(alignment_check "${CMAKE_CURRENT_SOURCE_DIR}/check-load-alignment.cmake")
+    foreach(test_lib IN ITEMS ${CMAKE_PROJECT_NAME})
+        set_property(TARGET ${test_lib} APPEND PROPERTY LINK_DEPENDS "${alignment_check}")
+        add_custom_command(TARGET ${test_lib} POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" "-DREADELF=${CMAKE_READELF}"
+                        "-DLIBRARY=$<TARGET_FILE:${test_lib}>" -P "${alignment_check}"
+                VERBATIM)
+    endforeach()
+endif()

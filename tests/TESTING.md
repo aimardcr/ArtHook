@@ -13,6 +13,27 @@ The test app signs its release variant with the local debug key so both APKs
 can be installed with `adb install -r`. Run the instrumentation component
 `com.ak4ne.arthooktest.test/androidx.test.runner.AndroidJUnitRunner`.
 
+## Android build and packaging results
+
+On 2026-12-14 the test app used NDK 27.0.12077973 and CMake 3.22.1. Both
+variants passed `zipalign -c -P 16 4`. Every load segment in the packaged
+ARM64 and x86_64 libraries had 16 KiB alignment. ARM32 and x86 retained
+4 KiB alignment. A separate CMake consumer with NDK r27 went from 4 KiB to
+16 KiB on both 64-bit ABIs when the flags moved to the library target.
+
+The devices were the Moto G Pure (API 31, ARM32), the 2409FPCC4G (API 36,
+ARM64), three x86 emulators (API 26, 27, 28) and three x86_64 emulators
+(API 31, 35, 37). The API 37 emulator used 16 KiB pages.
+
+| Independent checks on eight targets | Debug | Release |
+|---|---:|---:|
+| [Installed APK packaging](README.md#checking-native-packaging) | 16/16 | 16/16 |
+| [Original Java methods](README.md#checking-the-original-java-methods) | 24/24 | 24/24 |
+| [Runner and UI](README.md#checking-the-test-app) | 64/64 | 64/64 |
+
+These checks ran without initializing ArtHook. They leave the runtime
+compatibility results and unresolved failures below unchanged.
+
 ## App-only compatibility results
 
 [`-Only app_only`](README.md) runs 67 cases in one process and excludes

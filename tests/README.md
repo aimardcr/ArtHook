@@ -115,6 +115,24 @@ adb -s emulator-5554 shell am instrument -w -e class $classes $runner
 and theme contrast. These checks run separately from the 67 app-only cases
 and do not establish device compatibility on their own.
 
+### Checking native packaging
+
+The test app inherits the library's CMake link settings. After each 64-bit
+link the build checks every ELF load segment for at least 16 KiB alignment
+with the NDK's `llvm-readelf`. The installed APK needs separate verification.
+On a device with both APKs installed, run the following checks in PowerShell.
+
+```powershell
+$runner = 'com.ak4ne.arthooktest.test/androidx.test.runner.AndroidJUnitRunner'
+$packaging = 'com.ak4ne.arthooktest.NativePackagingTest'
+adb -s emulator-5554 shell am instrument -w -e class $packaging $runner
+```
+
+`OK (2 tests)` confirms the app class loader can locate its library, the
+package includes a compatible ABI for this process and each packaged copy
+is uncompressed and page aligned. The 64-bit entries must be 16 KiB aligned
+even on a 4 KiB phone. These checks leave the native library unloaded.
+
 ### Checking the original Java methods
 
 Run the following command separately on the same installation. A fresh

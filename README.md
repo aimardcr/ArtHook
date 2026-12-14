@@ -58,7 +58,7 @@ If you link a standalone `libarthook.a`, configure alignment in your own
 build. An archive cannot carry CMake usage requirements. Verify both the
 final shared library's load segments and its uncompressed entry in the APK.
 See [Android's page size guide](https://developer.android.com/guide/practices/page-sizes)
-for the packaging checks.
+and the [test app's packaging checks](tests/README.md#checking-native-packaging).
 
 ## Consuming from another NDK project
 
