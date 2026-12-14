@@ -24,6 +24,7 @@ enum class Status {
     kSuspendAllUnavailable,
     kGcCriticalSectionUnavailable,
     kUnsupportedTarget,
+    kPendingException,
 };
 
 Status Initialize(JNIEnv* env, bool verify = false);

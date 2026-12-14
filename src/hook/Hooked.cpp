@@ -82,8 +82,9 @@ Hooked::~Hooked() {
 Status Hooked::install(
     JNIEnv* env, jclass clazz, const char* name, const char* signature, void* replacement) {
     if (installed()) return Status::kAlreadyHooked;
+    if (auto s = CheckMethodRequest(env, name, signature); s != Status::kOk) return s;
     if (!IsInitialized()) return Status::kNotInitialized;
-    if (!env || !clazz || !name || !signature || !replacement) return Status::kInvalidArgument;
+    if (!clazz || !replacement) return Status::kInvalidArgument;
 
     jclass decl_global = static_cast<jclass>(env->NewGlobalRef(clazz));
     if (!decl_global) return Status::kOutOfMemory;
@@ -116,7 +117,10 @@ Status Hooked::install(JNIEnv* env,
                        const char* name,
                        const char* signature,
                        void* replacement) {
-    if (!env || !class_name) return Status::kInvalidArgument;
+    if (installed()) return Status::kAlreadyHooked;
+    if (auto s = CheckMethodRequest(env, name, signature); s != Status::kOk) return s;
+    if (!class_name || !*class_name || !replacement) return Status::kInvalidArgument;
+    if (!IsInitialized()) return Status::kNotInitialized;
     jclass clazz = FindClassByName(env, class_name);
     if (!clazz) return Status::kMethodNotFound;
     Status s = install(env, clazz, name, signature, replacement);

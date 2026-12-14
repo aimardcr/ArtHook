@@ -456,7 +456,7 @@ Status DeoptimizeIfUnchanged(uint64_t generation, void* target,
 }
 
 Status HookEngine::Initialize(JNIEnv* env, bool verify) {
-    if (!env) return Status::kInvalidArgument;
+    if (auto s = CheckJniEntry(env); s != Status::kOk) return s;
     std::lock_guard<std::mutex> init_lk(g_init_mutex);
     if (!g_initialized) {
         std::lock_guard<std::mutex> lk(g_mutex);
@@ -501,10 +501,9 @@ Status HookEngine::Hook(JNIEnv* env,
                         void* replacement,
                         void** backup_out,
                         uint32_t* original_flags_out) {
+    if (auto s = CheckMethodRequest(env, name, signature); s != Status::kOk) return s;
     if (!ReadyForHook()) return Status::kNotInitialized;
-    if (!env || !clazz || !name || !signature || !replacement) {
-        return Status::kInvalidArgument;
-    }
+    if (!clazz || !replacement) return Status::kInvalidArgument;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         if (FindNamedHookLocked(env, clazz, name, signature) != g_hooks.end()) {
@@ -535,8 +534,9 @@ Status HookEngine::HookReflected(JNIEnv* env,
                                  jobject reflected,
                                  void* replacement,
                                  void** backup_out) {
+    if (auto s = CheckJniEntry(env); s != Status::kOk) return s;
     if (!ReadyForHook()) return Status::kNotInitialized;
-    if (!env || !reflected || !replacement) return Status::kInvalidArgument;
+    if (!reflected || !replacement) return Status::kInvalidArgument;
     ArtMethodPtr target = ArtMethodFromReflected(env, reflected);
     if (!target) return Status::kMethodNotFound;
 
@@ -564,8 +564,9 @@ Status HookEngine::HookReflected(JNIEnv* env,
 
 Status HookEngine::ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
                                 const char* signature, void* replacement) {
+    if (auto s = CheckMethodRequest(env, name, signature); s != Status::kOk) return s;
     if (!ReadyForHook()) return Status::kNotInitialized;
-    if (!env || !clazz || !name || !signature || !replacement) return Status::kInvalidArgument;
+    if (!clazz || !replacement) return Status::kInvalidArgument;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         auto it = FindNamedHookLocked(env, clazz, name, signature);
@@ -594,8 +595,9 @@ Status HookEngine::ReplaceHook(JNIEnv* env, jclass clazz, const char* name,
 
 Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
                      const char* signature, jmethodID backup) {
+    if (auto s = CheckMethodRequest(env, name, signature); s != Status::kOk) return s;
     if (!ReadyForHook()) return Status::kNotInitialized;
-    if (!env || !clazz || !name || !signature || !backup) return Status::kInvalidArgument;
+    if (!clazz || !backup) return Status::kInvalidArgument;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         auto it = FindNamedHookLocked(env, clazz, name, signature);
@@ -621,8 +623,9 @@ Status RefreshBackup(JNIEnv* env, jclass clazz, const char* name,
 }
 
 Status HookEngine::Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature) {
+    if (auto s = CheckMethodRequest(env, name, signature); s != Status::kOk) return s;
     if (!ReadyForHook()) return Status::kNotInitialized;
-    if (!env || !clazz || !name || !signature) return Status::kInvalidArgument;
+    if (!clazz) return Status::kInvalidArgument;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         auto it = FindNamedHookLocked(env, clazz, name, signature);
@@ -664,7 +667,9 @@ Status Hook(JNIEnv* env,
             const char* signature,
             void* replacement,
             void** backup_out) {
-    if (!env || !class_name) return Status::kInvalidArgument;
+    if (auto s = CheckMethodRequest(env, name, signature); s != Status::kOk) return s;
+    if (!class_name || !*class_name || !replacement) return Status::kInvalidArgument;
+    if (!ReadyForHook()) return Status::kNotInitialized;
     jclass clazz = FindClassByName(env, class_name);
     if (!clazz) return Status::kMethodNotFound;
     Status s = HookEngine::Hook(env, clazz, name, signature, replacement, backup_out, nullptr);
@@ -685,7 +690,9 @@ Status Unhook(JNIEnv* env, jclass clazz, const char* name, const char* signature
 }
 
 Status Unhook(JNIEnv* env, const char* class_name, const char* name, const char* signature) {
-    if (!env || !class_name) return Status::kInvalidArgument;
+    if (auto s = CheckMethodRequest(env, name, signature); s != Status::kOk) return s;
+    if (!class_name || !*class_name) return Status::kInvalidArgument;
+    if (!ReadyForHook()) return Status::kNotInitialized;
     jclass clazz = FindClassByName(env, class_name);
     if (!clazz) return Status::kMethodNotFound;
     Status s = HookEngine::Unhook(env, clazz, name, signature);
@@ -733,6 +740,8 @@ const char* StatusToString(Status s) {
             return "kGcCriticalSectionUnavailable";
         case Status::kUnsupportedTarget:
             return "kUnsupportedTarget";
+        case Status::kPendingException:
+            return "kPendingException";
     }
     return "<unknown>";
 }

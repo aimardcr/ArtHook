@@ -11,6 +11,17 @@
 
 namespace arthook {
 
+inline Status CheckJniEntry(JNIEnv* env) {
+    if (!env) return Status::kInvalidArgument;
+    return env->ExceptionCheck() ? Status::kPendingException : Status::kOk;
+}
+
+inline Status CheckMethodRequest(JNIEnv* env, const char* name, const char* signature) {
+    if (auto s = CheckJniEntry(env); s != Status::kOk) return s;
+    if (!name || !*name || !signature || !*signature) return Status::kInvalidArgument;
+    return Status::kOk;
+}
+
 class HookEngine {
 public:
     static Status Initialize(JNIEnv* env, bool verify);

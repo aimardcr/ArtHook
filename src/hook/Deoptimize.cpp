@@ -51,8 +51,9 @@ Status DeoptimizeTarget(ArtMethodPtr target) {
 }
 
 Status Deoptimize(JNIEnv* env, jclass clazz, const char* name, const char* signature) {
+    if (auto s = CheckMethodRequest(env, name, signature); s != Status::kOk) return s;
     if (!IsInitialized()) return Status::kNotInitialized;
-    if (!env || !clazz || !name || !signature) return Status::kInvalidArgument;
+    if (!clazz) return Status::kInvalidArgument;
     for (unsigned attempt = 0; attempt < kMaxLifecycleRetries; ++attempt) {
         uint64_t generation = LifecycleGeneration();
         ArtMethodPtr target = ArtMethodFromJniBinding(env, clazz, name, signature);

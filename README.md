@@ -166,7 +166,7 @@ enum class Status { kOk, kNotInitialized, kLayoutDiscoveryFailed,
                     kOutOfMemory, kNoJniBridge, kDeoptUnavailable,
                     kInternalError, kJitSuspendUnavailable,
                     kSuspendAllUnavailable, kGcCriticalSectionUnavailable,
-                    kUnsupportedTarget };
+                    kUnsupportedTarget, kPendingException };
 
 Status Initialize(JNIEnv* env, bool verify = false);  // verify native and Java hooks
 Status Hook(JNIEnv* env, jclass clazz, const char* name, const char* sig,
@@ -190,6 +190,12 @@ const char* StatusToString(Status s);
 // and the Hooked RAII wrapper (see the header).
 }
 ```
+
+If a Java exception is already pending, initialization and method management
+return `kPendingException` before lookup or modification. The caller retains
+the original exception. A rejected removal leaves the existing handle intact.
+Empty class names, method names and signatures return `kInvalidArgument`.
+See Android's [JNI exception rules](https://developer.android.com/ndk/guides/jni-tips#exceptions).
 
 The replacement function follows the standard JNI calling convention: first
 arg `JNIEnv*`, second arg `jobject` (instance) or `jclass` (static), then
