@@ -53,7 +53,8 @@ categories. Pass/fail signal feeds back into arthook regressions.
   stops, then marks the remaining cases SKIP because the worker may still be
   executing the timed-out call.
 - **SKIP**: scenario not exercised. See `TESTING.md` for what each skip
-  reason means.
+  reason means. The headless instrumentation suite treats skips as an unmet
+  compatibility check; the on-screen runner still lists them separately.
 
 Possible SKIPs:
 

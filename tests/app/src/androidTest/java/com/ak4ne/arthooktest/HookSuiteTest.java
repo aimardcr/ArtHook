@@ -80,6 +80,6 @@ public class HookSuiteTest {
                 sb.append("\n  SKIP ").append(t.category).append('/').append(t.name)
                   .append(": ").append(t.reason);
         }
-        assertEquals(sb.toString(), 0, s.fail);
+        assertEquals(sb.toString(), 0, s.fail + s.skip);
     }
 }
