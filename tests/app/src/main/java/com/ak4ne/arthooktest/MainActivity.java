@@ -22,6 +22,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.ak4ne.arthooktest.testkit.TestEnvironment;
 import com.ak4ne.arthooktest.testkit.TestResult;
 import com.ak4ne.arthooktest.testkit.TestRunner;
 import com.ak4ne.arthooktest.tests.ArgTests;
@@ -102,12 +103,16 @@ public class MainActivity extends AppCompatActivity {
             catButtons.addView(b);
         }
 
-        appendLine("device: " + Build.MANUFACTURER + " " + Build.MODEL
-                   + ", API " + Build.VERSION.SDK_INT, R.color.log_info);
+        appendDevice();
         appendLine("registered " + runner.entries().size() + " tests across "
                    + categoriesInOrder().size() + " categories.", R.color.log_info);
         refreshLog();
         ManualRun.state().observe(this, this::showRun);
+    }
+
+    private void appendDevice() {
+        appendLine(Build.MANUFACTURER + " " + Build.MODEL + ", API " + Build.VERSION.SDK_INT,
+                R.color.log_info);
     }
 
     private Set<String> categoriesInOrder() {
@@ -127,7 +132,9 @@ public class MainActivity extends AppCompatActivity {
             displayedRun = run;
             displayedResults = 0;
             logBuffer.clear();
-            appendLine("running " + run.total + " tests…", R.color.log_run);
+            appendDevice();
+            appendLine(run.total + (run.total == 1 ? " test selected" : " tests selected"),
+                    R.color.log_run);
         }
         if (newRun || displayedResults < run.results.size()) {
             while (displayedResults < run.results.size()) {
@@ -173,10 +180,17 @@ public class MainActivity extends AppCompatActivity {
         logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
     }
 
+    ClipData resultsClip() {
+        String text = logBuffer.toString();
+        if (displayedRun != null)
+            text = TestEnvironment.describe() + "\n" + summary.getText() + "\n" + text;
+        return ClipData.newPlainText("arthook-test results", text);
+    }
+
     private void copyToClipboard(View v) {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("arthook-test results", log.getText()));
+            cm.setPrimaryClip(resultsClip());
             Toast.makeText(this, R.string.results_copied, Toast.LENGTH_SHORT).show();
         }
     }

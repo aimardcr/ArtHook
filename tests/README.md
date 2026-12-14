@@ -20,7 +20,10 @@ categories. Pass/fail signal feeds back into arthook regressions.
 3. In the app:
    - **Run all** runs the full suite (~30s on a modern device).
    - Per-category buttons run a single category.
-   - **Copy results** copies the on-screen log to the clipboard.
+   - **Copy results** copies the log as plain text. During and after a run
+     it includes the current summary, device model, API level, loaded ABI,
+     process bitness and page size. The ABI reads `unknown` until the
+     test library loads.
 
    Only one manual run can use the process at a time. Rotating the screen
    preserves progress and results while the process stays alive. If a timed-out

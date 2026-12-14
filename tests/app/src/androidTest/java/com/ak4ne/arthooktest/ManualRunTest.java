@@ -1,6 +1,7 @@
 package com.ak4ne.arthooktest;
 
 import android.app.Instrumentation;
+import android.os.Build;
 import android.widget.GridLayout;
 import android.widget.TextView;
 
@@ -9,6 +10,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import com.ak4ne.arthooktest.testkit.TestEnvironment;
 import com.ak4ne.arthooktest.testkit.TestResult;
 import com.ak4ne.arthooktest.testkit.TestRunner;
 
@@ -43,6 +45,18 @@ public class ManualRunTest {
         assertTrue(activity.findViewById(R.id.btn_copy).isEnabled());
     }
 
+    private static void assertCopiedResults(MainActivity activity) {
+        CharSequence copied = activity.resultsClip().getItemAt(0).getText();
+        assertTrue("expected plain text", copied instanceof String);
+        String text = copied.toString();
+        TextView log = activity.findViewById(R.id.log);
+        TextView summary = activity.findViewById(R.id.summary);
+        assertTrue(text.contains(Build.MODEL + ", API " + Build.VERSION.SDK_INT));
+        assertTrue(text.contains(TestEnvironment.describe()));
+        assertTrue(text.contains(summary.getText()));
+        assertTrue(text.endsWith(log.getText().toString()));
+    }
+
     private TestRunner.Summary awaitSummary(boolean waitForExit) throws InterruptedException {
         CountDownLatch complete = new CountDownLatch(1);
         Observer<ManualRun> observer = run -> {
@@ -75,6 +89,7 @@ public class ManualRunTest {
                 assertFalse(start(new TestRunner()));
                 scenario.onActivity(activity -> {
                     assertRunControls(activity, false);
+                    assertCopiedResults(activity);
                     TextView log = activity.findViewById(R.id.log);
                     assertTrue(log.getText().toString().contains("[PASS] runner/first"));
                 });
@@ -84,6 +99,7 @@ public class ManualRunTest {
             assertEquals(2, awaitSummary(true).pass);
             scenario.onActivity(activity -> {
                 assertRunControls(activity, true);
+                assertCopiedResults(activity);
                 TextView log = activity.findViewById(R.id.log);
                 String text = log.getText().toString();
                 assertTrue(text.contains("[PASS] runner/first"));
@@ -117,6 +133,7 @@ public class ManualRunTest {
                 scenario.recreate();
                 scenario.onActivity(activity -> {
                     assertRunControls(activity, false);
+                    assertCopiedResults(activity);
                     TextView log = activity.findViewById(R.id.log);
                     assertTrue(log.getText().toString().contains("[TIMEOUT] runner/uninterruptible"));
                 });
