@@ -47,6 +47,18 @@ add_library(arthook::arthook ALIAS arthook)
 # Hooked.h uses C++17 features in templates compiled by the consuming target.
 target_compile_features(arthook PUBLIC cxx_std_17)
 
+# A static archive has no load segments. Apply the page size at the final
+# Android link, including when this project is added as a subdirectory.
+# NDK r28+ aligns 64-bit libraries by default. Respect an explicit opt-out.
+if(ANDROID AND CMAKE_SIZEOF_VOID_P EQUAL 8
+   AND (NOT DEFINED ANDROID_NDK_MAJOR OR ANDROID_NDK_MAJOR LESS 28)
+   AND (NOT DEFINED ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES OR ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES))
+    target_link_options(arthook INTERFACE
+        "-Wl,-z,max-page-size=16384"
+        "-Wl,-z,common-page-size=16384"
+    )
+endif()
+
 target_include_directories(arthook
     PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src

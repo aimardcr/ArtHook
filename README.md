@@ -48,11 +48,16 @@ This produces `build/arm64/libarthook.a`.
 
 Supported ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`.
 
-For devices with 16 KiB pages, check the load segments of the final shared
-library and the alignment of its uncompressed entry in the APK. Building a
-static archive alone cannot verify either. The [test app](tests/app/src/main/cpp/CMakeLists.txt)
-sets both linker page sizes for its 64-bit builds with NDK r27. See
-[Android's page size guide](https://developer.android.com/guide/practices/page-sizes)
+For 64-bit Android builds with NDK r25–r27, the `arthook::arthook` CMake
+target passes 16 KiB page alignment options to the final link. NDK r28+
+provides this alignment by default. An explicit
+`ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=OFF` leaves the choice to the toolchain.
+The 32-bit link settings are unchanged.
+
+If you link a standalone `libarthook.a`, configure alignment in your own
+build. An archive cannot carry CMake usage requirements. Verify both the
+final shared library's load segments and its uncompressed entry in the APK.
+See [Android's page size guide](https://developer.android.com/guide/practices/page-sizes)
 for the packaging checks.
 
 ## Consuming from another NDK project

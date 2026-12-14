@@ -15,14 +15,6 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ARTHOOK_TEST_ABI="${ANDROID_ABI}")
 
-# APK zip alignment and the ELF load segments are checked independently.
-# NDK r27 still defaults to 4 KiB when linking the test app's shared library.
-if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
-            "-Wl,-z,max-page-size=16384"
-            "-Wl,-z,common-page-size=16384")
-endif()
-
 target_link_libraries(${CMAKE_PROJECT_NAME}
         arthook::arthook
         android
