@@ -204,6 +204,33 @@ the runtime page size in bytes and per-run case counts. A device can support
 multiple ABIs, so the first entry in `Build.SUPPORTED_ABIS` can differ from
 the library selected for this install.
 
+### Android 17 emulator graphics
+
+On Windows, a fresh Pixel 8 AVD with the 16 KiB image
+`system-images;android-37.2;google_apis_ps16k;x86_64` (revision 7,
+build `CP41.260831.015`) repeatedly crashed in `surfaceflinger` before the
+test app was installed. On an existing AVD, `system_server` also restarted
+while saving a task preview after the UI tests finished. Both crash logs
+contained `hasReadColorBufferDma` in the Goldfish graphics mapper.
+
+For this specific assertion, add both options when starting a fresh AVD
+with `-gpu host` and `-no-snapshot`.
+
+```text
+-feature GLDirectMem -feature HasSharedSlotsHostMemoryAllocator
+```
+
+With these options, Emulator 37.2.12 and 37.3.10 both booted, ran the
+screen recreation test and passed the initialization check on 16 KiB
+pages. The process IDs of `surfaceflinger` and `system_server` stayed
+stable. On 37.2.12 the assertion recurred with either option alone.
+
+The [Android 17 graphics host](https://android.googlesource.com/platform/hardware/google/gfxstream/+/android-17.0.0_r2/host/render_control.cpp)
+advertises color buffer DMA reads only when both features are enabled.
+The [guest mapper](https://android.googlesource.com/device/generic/goldfish/+/android-17.0.0_r2/hals/gralloc/mapper.cpp)
+requires that capability for non-YUV readback. These emulator options
+do not change APK alignment or the ART runtime.
+
 ## SKIP semantics
 
 SKIP means the runner could not verify a scenario. The summary counts skips
