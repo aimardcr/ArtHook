@@ -82,15 +82,17 @@ public final class TestRunner {
                 TestResult r = runOne(exec, e);
                 s.add(r);
                 if (listener != null) listener.onProgress(r, i, subset.size());
-                if (r.status == TestResult.Status.TIMEOUT) {
-                    // A timed-out native call may ignore interruption and keep
-                    // this worker occupied. Later cases cannot run reliably.
+                if (r.status == TestResult.Status.TIMEOUT || Thread.currentThread().isInterrupted()) {
+                    // A timed-out native call may keep the worker occupied.
+                    // An interrupted driver cannot wait for later results.
+                    String reason = r.status == TestResult.Status.TIMEOUT
+                            ? "not run after timeout in " + e.name
+                            : "not run after driver interruption in " + e.name;
                     for (int j = i + 1; j < subset.size(); j++) {
                         Entry remaining = subset.get(j);
                         TestResult skipped = new TestResult(
                                 remaining.category, remaining.name,
-                                TestResult.Status.SKIP,
-                                "not run after timeout in " + e.name, 0);
+                                TestResult.Status.SKIP, reason, 0);
                         s.add(skipped);
                         if (listener != null)
                             listener.onProgress(skipped, j, subset.size());
@@ -130,6 +132,7 @@ public final class TestRunner {
             return new TestResult(e.category, e.name, TestResult.Status.FAIL,
                                   cause == null ? "ExecutionException" : describe(cause), ms);
         } catch (InterruptedException ie) {
+            f.cancel(true);
             Thread.currentThread().interrupt();
             long ms = (System.nanoTime() - t0) / 1_000_000L;
             return new TestResult(e.category, e.name, TestResult.Status.FAIL, "interrupted", ms);
