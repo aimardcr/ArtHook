@@ -4,17 +4,53 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.ak4ne.arthooktest.testkit.TestResult;
 import com.ak4ne.arthooktest.testkit.TestRunner;
+import com.ak4ne.arthooktest.testkit.TestThreads;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(AndroidJUnit4.class)
 public class TestRunnerTimeoutTest {
+    @Test
+    public void cancellationDefersCleanupUntilTheChildExits() throws Exception {
+        TestRunner runner = new TestRunner("arthook-runner-test");
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch cleaned = new CountDownLatch(1);
+        runner.add("runner", "blocked_child", 1000, () -> {
+            try {
+                TestThreads.runTogether("child", 1, 5000, i -> {
+                    started.countDown();
+                    try {
+                        release.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            } finally {
+                cleaned.countDown();
+            }
+        });
+        try {
+            TestRunner.Summary summary = runner.run(runner.entries(), null);
+            assertEquals(TestResult.Status.TIMEOUT, summary.results.get(0).status);
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            assertFalse(cleaned.await(100, TimeUnit.MILLISECONDS));
+            assertTrue(runner.hasActiveWorker());
+        } finally {
+            release.countDown();
+        }
+        assertTrue(cleaned.await(5, TimeUnit.SECONDS));
+    }
+
     @Test
     public void driverInterruptionStopsFollowingTests() {
         TestRunner runner = new TestRunner("arthook-runner-test");

@@ -4,11 +4,8 @@ import com.ak4ne.arthooktest.Targets;
 import com.ak4ne.arthooktest.testkit.Assert;
 import com.ak4ne.arthooktest.testkit.NativeBridge;
 import com.ak4ne.arthooktest.testkit.TestRunner;
+import com.ak4ne.arthooktest.testkit.TestThreads;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -35,32 +32,17 @@ public final class ConcurrencyTests {
 
             final int threads = 8;
             for (int round = 0; round < 10; ++round) {
-                CountDownLatch start = new CountDownLatch(1);
-                CountDownLatch done = new CountDownLatch(threads);
                 AtomicInteger installed = new AtomicInteger();
                 AtomicInteger already = new AtomicInteger();
                 AtomicInteger other = new AtomicInteger();
-                for (int i = 0; i < threads; ++i) {
-                    new Thread(() -> {
-                        try {
-                            start.await();
-                            int status = NativeBridge.installDefaultDirect();
-                            if (status == 0) installed.incrementAndGet();
-                            else if (status == NativeBridge.STATUS_ALREADY_HOOKED)
-                                already.incrementAndGet();
-                            else other.incrementAndGet();
-                        } catch (InterruptedException error) {
-                            other.incrementAndGet();
-                            Thread.currentThread().interrupt();
-                        } finally {
-                            done.countDown();
-                        }
-                    }, "default-install-" + i).start();
-                }
-                start.countDown();
-                if (!done.await(25, TimeUnit.SECONDS))
-                    throw new AssertionError("same-target installers stuck");
                 try {
+                    TestThreads.runTogether("default-install", threads, 25_000, i -> {
+                        int status = NativeBridge.installDefaultDirect();
+                        if (status == 0) installed.incrementAndGet();
+                        else if (status == NativeBridge.STATUS_ALREADY_HOOKED)
+                            already.incrementAndGet();
+                        else other.incrementAndGet();
+                    });
                     Assert.expectEq(1, installed.get(), "single install round " + round);
                     Assert.expectEq(threads - 1, already.get(),
                             "already hooked round " + round);
@@ -68,8 +50,9 @@ public final class ConcurrencyTests {
                     Assert.expectEq(Targets.SENTINEL_STRING,
                             new Targets.UsesDefault().defaultGreet(), "hooked round " + round);
                 } finally {
-                    Assert.expectEq(0, NativeBridge.uninstallDefaultDirect(),
-                            "unhook round " + round);
+                    if (installed.get() > 0)
+                        Assert.expectEq(0, NativeBridge.uninstallDefaultDirect(),
+                                "unhook round " + round);
                 }
                 Assert.expectEq("default-greet", new Targets.UsesDefault().defaultGreet(),
                         "restored round " + round);
@@ -118,27 +101,15 @@ public final class ConcurrencyTests {
 
             final int threads = 8;
             final int iters   = 10_000;
-            CountDownLatch start = new CountDownLatch(1);
-            CountDownLatch done  = new CountDownLatch(threads);
             AtomicInteger errors = new AtomicInteger();
 
-            List<Thread> ts = new ArrayList<>();
-            for (int i = 0; i < threads; i++) {
-                Thread th = new Thread(() -> {
-                    try { start.await(); } catch (InterruptedException ignored) {}
+            try {
+                TestThreads.runTogether("invoke-thread", threads, 25_000, i -> {
                     for (int j = 0; j < iters; j++) {
                         int r2 = t.argInt(j);
                         if (r2 != Targets.SENTINEL_INT) errors.incrementAndGet();
                     }
-                    done.countDown();
-                }, "invoke-thread-" + i);
-                ts.add(th);
-                th.start();
-            }
-            start.countDown();
-            try {
-                if (!done.await(25, TimeUnit.SECONDS))
-                    throw new AssertionError("threads did not finish");
+                });
                 Assert.expectEq(0, errors.get(), "missed-hook count");
                 Assert.expectEq(threads * iters, NativeBridge.fireCount("instance_int_arg"),
                                 "total hook fires");
@@ -159,28 +130,19 @@ public final class ConcurrencyTests {
                 Assert.skip("JNI bridge unavailable; thread_keys_* target non-native methods");
             if (probe == 0) NativeBridge.uninstallHook(keys[0]);
             final int rounds = 50;
-            CountDownLatch start = new CountDownLatch(1);
-            CountDownLatch done  = new CountDownLatch(keys.length);
             AtomicInteger errors = new AtomicInteger();
 
-            for (String k : keys) {
-                Thread th = new Thread(() -> {
-                    try { start.await(); } catch (InterruptedException ignored) {}
-                    for (int j = 0; j < rounds; j++) {
-                        if (NativeBridge.installHook(k) != 0) {
-                            errors.incrementAndGet(); break;
-                        }
-                        if (NativeBridge.uninstallHook(k) != 0) {
-                            errors.incrementAndGet(); break;
-                        }
+            TestThreads.runTogether("install", keys.length, 25_000, i -> {
+                String k = keys[i];
+                for (int j = 0; j < rounds; j++) {
+                    if (NativeBridge.installHook(k) != 0) {
+                        errors.incrementAndGet(); break;
                     }
-                    done.countDown();
-                }, "install-" + k);
-                th.start();
-            }
-            start.countDown();
-            if (!done.await(25, TimeUnit.SECONDS))
-                throw new AssertionError("install threads stuck");
+                    if (NativeBridge.uninstallHook(k) != 0) {
+                        errors.incrementAndGet(); break;
+                    }
+                }
+            });
             Assert.expectEq(0, errors.get(), "install/unhook errors");
         });
 
@@ -200,11 +162,13 @@ public final class ConcurrencyTests {
                 Thread.sleep(50);
             } finally {
                 running.set(false);
-                warmer.join(5000);
-                Assert.expectFalse(warmer.isAlive(), "warmup thread stuck");
-                if (installed) {
-                    Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"),
-                                    "unhook after warmup thread exits");
+                try {
+                    TestThreads.join(5000, warmer);
+                } finally {
+                    if (installed) {
+                        Assert.expectEq(0, NativeBridge.uninstallHook("instance_int_arg"),
+                                        "unhook after warmup thread exits");
+                    }
                 }
             }
         });
@@ -230,9 +194,8 @@ public final class ConcurrencyTests {
                     Thread.sleep(200);
                 } finally {
                     running.set(false);
-                    warm.join(5000);
+                    TestThreads.join(5000, warm);
                 }
-                Assert.expectFalse(warm.isAlive(), "warm caller stuck");
                 Assert.expectEq(0, mismatches.get(), "hooked caller result");
                 int unhookStatus = NativeBridge.uninstallHook("instance_int_arg");
                 hooked = unhookStatus != 0;
@@ -246,9 +209,8 @@ public final class ConcurrencyTests {
                     Thread.sleep(200);
                 } finally {
                     running.set(false);
-                    after.join(5000);
+                    TestThreads.join(5000, after);
                 }
-                Assert.expectFalse(after.isAlive(), "post-unhook caller stuck");
                 Assert.expectEq(0, mismatches.get(), "restored caller result");
             } finally {
                 if (hooked) NativeBridge.uninstallHook("instance_int_arg");

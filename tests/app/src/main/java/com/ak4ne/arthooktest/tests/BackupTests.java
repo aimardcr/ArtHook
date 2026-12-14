@@ -4,6 +4,7 @@ import com.ak4ne.arthooktest.Targets;
 import com.ak4ne.arthooktest.testkit.Assert;
 import com.ak4ne.arthooktest.testkit.NativeBridge;
 import com.ak4ne.arthooktest.testkit.TestRunner;
+import com.ak4ne.arthooktest.testkit.TestThreads;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -44,12 +45,10 @@ public final class BackupTests {
             NativeBridge.installOrSkip("instance_string_concat");
             try {
                 final String[] out = new String[1];
-                Thread th = new Thread(() -> {
+                TestThreads.runTogether("backup", 1, 5000, i -> {
                     out[0] = NativeBridge.invokeBackupStringInst(
                             "instance_string_concat", t, "thr");
                 });
-                th.start();
-                th.join(5000);
                 Assert.expectEq("[thr]", out[0], "backup callable from another thread");
             } finally {
                 NativeBridge.uninstallHook("instance_string_concat");
