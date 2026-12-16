@@ -29,7 +29,9 @@ android {
 
     // For a second process ABI on a dual-ABI device, let Package Manager
     // select from a single JNI fixture instead of changing the ABI override.
-    providers.gradleProperty("artFixtureAbi").orNull?.let { abi ->
+    val fixtureAbi = providers.gradleProperty("artFixtureAbi").orNull
+    defaultConfig.resValue("string", "art_fixture_abi", fixtureAbi ?: "universal")
+    fixtureAbi?.let { abi ->
         require(abi in setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")) {
             "Unsupported artFixtureAbi: $abi"
         }

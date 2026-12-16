@@ -179,10 +179,15 @@ $packaging = 'com.ak4ne.arthooktest.NativePackagingTest'
 adb -s emulator-5554 shell am instrument -w -e class $packaging $runner
 ```
 
-`OK (2 tests)` confirms the app class loader can locate its library, the
-package includes a compatible ABI for this process and each packaged copy
-is uncompressed and page aligned. The 64-bit entries must be 16 KiB aligned
-even on a 4 KiB phone. These checks leave the native library unloaded.
+The two checks use the build's declared ABI selection. A normal APK must
+contain matching sets of ABIs for `libartbaseline.so` and `libarthooktest.so`.
+With `-PartFixtureAbi`, the APK must contain only the selected ABI of
+`libartbaseline.so` and omit `libarthooktest.so`.
+
+`OK (2 tests)` confirms that the app class loader can find the expected
+libraries for this process. The checks also verify that each copy is
+uncompressed and page aligned. The 64-bit entries must be 16 KiB aligned
+even on a 4 KiB phone. Neither check loads a native library.
 
 ### Checking the original Java methods
 
