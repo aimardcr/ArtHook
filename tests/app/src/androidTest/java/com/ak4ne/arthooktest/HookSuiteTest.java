@@ -76,6 +76,10 @@ public class HookSuiteTest {
             return;
         }
 
+        Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertEquals("Single-ABI fixture requires -e only art_only. Install the universal APK for other tests.",
+                "universal", app.getString(R.string.art_fixture_abi));
+
         MethodKindTests.register(r);
         ModifierTests.register(r);
         ConcurrencyTests.register(r);

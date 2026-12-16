@@ -3,6 +3,7 @@ package com.ak4ne.arthooktest;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.view.View;
+import android.widget.GridLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -64,7 +65,18 @@ public class MainActivityLayoutTest {
                                 + " bottom=" + root.getPaddingBottom() + " controls=" + controls.getHeight(),
                         results.getHeight() >= required);
                 assertTrue("controls hidden", controls.getHeight() > 0);
-                assertTrue("unreachable categories", controls.canScrollVertically(1));
+                View runAll = activity.findViewById(R.id.btn_run_all);
+                GridLayout categories = activity.findViewById(R.id.cat_buttons);
+                if ("universal".equals(activity.getString(R.string.art_fixture_abi))) {
+                    assertEquals(View.VISIBLE, runAll.getVisibility());
+                    assertTrue(runAll.hasOnClickListeners());
+                    assertTrue(categories.getChildCount() > 0);
+                    assertTrue("unreachable categories", controls.canScrollVertically(1));
+                } else {
+                    assertEquals(View.GONE, runAll.getVisibility());
+                    assertEquals(0, categories.getChildCount());
+                    assertTrue(activity.findViewById(R.id.btn_copy).hasOnClickListeners());
+                }
                 assertEquals(controls.getBottom(), results.getTop());
             });
         }

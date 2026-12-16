@@ -136,6 +136,10 @@ a phone that supports both ARM ABIs, replace `DEVICE_SERIAL` below.
 
 Check the loaded ABI in the table. The fixture build uses the same app ID
 and output paths as the normal test app, and omits the hook bridge.
+The launcher shows the fixture ABI and instructions in place of the manual
+tests. Before installing, the matrix checks that the app APK contains the
+library for the selected suite and any ABI requested with `-Abi`.
+When invoking `HookSuiteTest` directly on a fixture, pass `-e only art_only`.
 Rebuild and reinstall the universal APKs afterwards with
 `.\run-matrix.ps1 -Variant release -Only art_only -Serials DEVICE_SERIAL`.
 If the fixture cannot load, the ABI check fails and the six dependent
@@ -150,7 +154,9 @@ separate evidence.
 
 After the matrix installs the app and its test APK, run these eight checks
 separately in PowerShell. Replace `emulator-5554` with the same ADB serial
-you used for the matrix.
+you used for the matrix. Keep the screen awake and unlocked during these
+checks. [ActivityScenario.recreate](https://github.com/android/android-test/blob/main/core/java/androidx/test/core/app/ActivityScenario.java)
+waits for the activity to resume, which can time out behind the lock screen.
 
 ```powershell
 $classes = @(

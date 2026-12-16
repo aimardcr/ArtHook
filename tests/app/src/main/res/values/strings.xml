@@ -1,6 +1,8 @@
 <resources>
     <string name="app_name">ArtHook Test</string>
     <string name="no_tests_yet">No tests run yet</string>
+    <string name="fixture_summary">ART controls only</string>
+    <string name="fixture_instructions">This APK contains only the %1$s JNI fixture. Run the matrix for this device and variant with -Only art_only -SkipBuild. Install the universal APK for manual tests.</string>
     <string name="run_all">Run all</string>
     <string name="copy_results">Copy results</string>
     <string name="results_copied">Results copied</string>

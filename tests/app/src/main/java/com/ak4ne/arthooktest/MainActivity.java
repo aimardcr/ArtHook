@@ -71,7 +71,22 @@ public class MainActivity extends AppCompatActivity {
         summary   = findViewById(R.id.summary);
         log       = findViewById(R.id.log);
         logScroll = findViewById(R.id.log_scroll);
+        findViewById(R.id.btn_copy).setOnClickListener(this::copyToClipboard);
 
+        appendDevice();
+        String fixtureAbi = getString(R.string.art_fixture_abi);
+        if ("universal".equals(fixtureAbi)) {
+            setUpManualTests();
+        } else {
+            findViewById(R.id.btn_run_all).setVisibility(View.GONE);
+            summary.setText(R.string.fixture_summary);
+            appendLine(getString(R.string.fixture_instructions, fixtureAbi), R.color.log_info);
+        }
+        refreshLog();
+        ManualRun.state().observe(this, this::showRun);
+    }
+
+    private void setUpManualTests() {
         runner = new TestRunner();
         MethodKindTests.register(runner);
         ModifierTests.register(runner);
@@ -86,7 +101,6 @@ public class MainActivity extends AppCompatActivity {
         DiagnosticTests.register(runner);
 
         findViewById(R.id.btn_run_all).setOnClickListener(v -> runAsync(runner.entries()));
-        findViewById(R.id.btn_copy).setOnClickListener(this::copyToClipboard);
 
         GridLayout catButtons = findViewById(R.id.cat_buttons);
         for (String cat : categoriesInOrder()) {
@@ -103,11 +117,8 @@ public class MainActivity extends AppCompatActivity {
             catButtons.addView(b);
         }
 
-        appendDevice();
         appendLine("registered " + runner.entries().size() + " tests across "
                    + categoriesInOrder().size() + " categories.", R.color.log_info);
-        refreshLog();
-        ManualRun.state().observe(this, this::showRun);
     }
 
     private void appendDevice() {

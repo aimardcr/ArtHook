@@ -45,6 +45,30 @@ if (-not (Test-Path -LiteralPath $appApk) -or
     throw 'Test APKs are missing; rerun without -SkipBuild'
 }
 
+# Check the APK before install -r can replace a working app on any device.
+# The single-ABI build shares the universal APK's output path.
+$requiredLibrary = if ($Only -ceq 'art_only') { 'libartbaseline.so' } else { 'libarthooktest.so' }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::OpenRead($appApk)
+try {
+    $libraryAbis = @(foreach ($entry in $archive.Entries) {
+        if ($entry.FullName -cmatch '^lib/([^/]+)/([^/]+)$' -and $Matches[2] -ceq $requiredLibrary) {
+            $Matches[1]
+        }
+    })
+} finally {
+    $archive.Dispose()
+}
+if ($libraryAbis.Count -eq 0) {
+    $hint = if ($Only -ceq 'art_only') { 'Rebuild both APKs.' } else {
+        'Use -Only art_only for a fixture APK or rebuild the universal APKs.'
+    }
+    throw "Missing $requiredLibrary in $appApk. $hint"
+}
+if ($Abi -and $libraryAbis -cnotcontains $Abi.ToLowerInvariant()) {
+    throw "$requiredLibrary is unavailable for $Abi in $appApk. The APK contains it for $($libraryAbis -join ', ')."
+}
+
 if (-not $Serials -or $Serials.Count -eq 0) {
     $deviceLines = & $adb devices
     if ($LASTEXITCODE -ne 0) { throw 'adb devices failed' }
